@@ -43,3 +43,29 @@ jobs:
           if ($p.HasExited) { Write-Host "Exit code: $($p.ExitCode)"; exit 1 }
           Write-Host "Main window title: '$($p.MainWindowTitle)' Responding: $($p.Responding)"
           Get-Process | Where-Object { $_.ProcessName -match "veresiye|msedgewebview2" } | Format-Table ProcessName,Id,MainWindowTitle
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+            $bmp.Save("shots/$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+          Shot "1-login"
+          $wsh = New-Object -ComObject WScript.Shell
+          [void]$wsh.AppActivate($p.Id)
+          Start-Sleep -Seconds 2
+          $wsh.SendKeys("1234")
+          Start-Sleep -Seconds 1
+          $wsh.SendKeys("{ENTER}")
+          Start-Sleep -Seconds 6
+          Shot "2-after-pin"
+          $wsh.SendKeys("{F4}")
+          Start-Sleep -Seconds 3
+          Shot "3-f4-new-customer"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/*.png
