@@ -43,6 +43,17 @@ jobs:
           if ($p.HasExited) { Write-Host "Exit code: $($p.ExitCode)"; exit 1 }
           Write-Host "Main window title: '$($p.MainWindowTitle)' Responding: $($p.Responding)"
           Get-Process | Where-Object { $_.ProcessName -match "veresiye|msedgewebview2" } | Format-Table ProcessName,Id,MainWindowTitle
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+          if ($win) {
+            Write-Host "UIA pencere: $($win.Current.Name)"
+            $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            Write-Host "UIA öğe sayısı: $($all.Count)"
+            $i = 0
+            foreach ($e in $all) { $n = $e.Current.Name; if ($n) { Write-Host ("UIA [{0}] {1}" -f $e.Current.ControlType.ProgrammaticName, $n); $i++ }; if ($i -ge 60) { break } }
+          } else { Write-Host "UIA: pencere bulunamadı" }
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           New-Item -ItemType Directory -Force -Path shots | Out-Null
           function Shot($name) {
