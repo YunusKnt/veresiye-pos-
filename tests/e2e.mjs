@@ -72,6 +72,11 @@ const T = 15000;
 await launch();
 
 await sleep(8000);
+try {
+  const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+  for (const t of list) console.log("HEDEF: " + t.type + " | " + t.url + " | " + t.title);
+} catch (e) { console.log("HEDEF listesi alınamadı: " + e.message); }
+for (const c of browser.contexts()) for (const pg of c.pages()) console.log("PW SAYFA: " + pg.url());
 console.log("TANI url=" + page.url());
 console.log("TANI html=" + (await withTimeout(page.content(), 10000, "page.content").catch((e) => "ERR " + e.message)).replace(/\s+/g, " ").slice(0, 1500));
 page.on("requestfailed", (r) => console.log("REQFAIL " + r.url() + " " + (r.failure()?.errorText || "")));
