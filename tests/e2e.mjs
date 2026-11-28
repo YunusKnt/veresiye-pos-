@@ -43,11 +43,28 @@ async function launch() {
   for (let i = 0; i < 90; i++) {
     try {
       const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
-      const t = list.find((x) => x.type === "page" && /tauri\.localhost|localhost/.test(x.url));
+      const t = list.find((x) => x.type === "page" && /tauri\.localhost|localhost/.test(x.url) && /Veresiye/.test(x.title));
       if (t) {
         console.log("HEDEF: " + t.url + " | " + t.title);
         cdp = await connect(t.webSocketDebuggerUrl);
         await cdp.send("Runtime.enable");
+        await cdp.send("Page.enable").catch(() => {});
+        // Sayfa gerçekten yüklenene kadar bekle
+        for (let k = 0; k < 20; k++) {
+          const href = await ev("location.href").catch(() => "?");
+          const len = await ev("document.body ? document.body.innerText.length : -1").catch(() => -2);
+          if (!String(href).startsWith("about:") && len > 0) return;
+          await sleep(1000);
+        }
+        const html = await ev("document.documentElement.outerHTML").catch((e) => "ERR " + e.message);
+        console.log("YÜKLENMEDİ. href=" + (await ev("location.href").catch(() => "?")) + " html=" + String(html).replace(/\s+/g, " ").slice(0, 900));
+        console.log("Hatalar: " + consoleErrors.slice(0, 5).join(" | "));
+        console.log("Yeniden yükleniyor...");
+        await cdp.send("Page.reload", { ignoreCache: true }).catch((e) => console.log("reload hata " + e.message));
+        await sleep(8000);
+        const html2 = await ev("document.documentElement.outerHTML").catch((e) => "ERR " + e.message);
+        console.log("RELOAD SONRASI html=" + String(html2).replace(/\s+/g, " ").slice(0, 900));
+        console.log("Hatalar: " + consoleErrors.slice(0, 5).join(" | "));
         return;
       }
     } catch {}
