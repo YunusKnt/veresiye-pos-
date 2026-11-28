@@ -40,16 +40,34 @@ function connect(url) {
 
 async function launch() {
   app = spawn(EXE, [], { stdio: "ignore" });
+  let last = "";
+  let navTried = false;
   for (let i = 0; i < 90; i++) {
     try {
       const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
-      const t = list.find((x) => x.type === "page" && /tauri\.localhost|localhost/.test(x.url) && /Veresiye/.test(x.title));
+      const sig = JSON.stringify(list.map((x) => [x.type, x.url, x.title]));
+      if (sig !== last) { last = sig; console.log("t=" + i + "s HEDEFLER: " + sig); }
+      let t = list.find((x) => x.type === "page" && /tauri\.localhost|localhost/.test(x.url) && /Veresiye/.test(x.title));
+      if (!t && i >= 15 && !navTried) {
+        const blank = list.find((x) => x.type === "page");
+        if (blank) {
+          navTried = true;
+          console.log("15 sn geçti, sayfa yüklenmedi; elle gezinme deneniyor: " + blank.url + " | " + blank.title);
+          const c = await connect(blank.webSocketDebuggerUrl);
+          await c.send("Runtime.enable");
+          await c.send("Page.enable").catch(() => {});
+          const r = await c.send("Page.navigate", { url: "http://tauri.localhost/" }).catch((e) => ({ hata: e.message }));
+          console.log("navigate sonucu: " + JSON.stringify(r));
+          await sleep(5000);
+          const ev2 = await c.send("Runtime.evaluate", { expression: "location.href + ' | ' + document.title + ' | ' + (document.body?document.body.innerText.length:-1)", returnByValue: true }).catch((e) => ({ hata: e.message }));
+          console.log("navigate sonrası: " + JSON.stringify(ev2));
+          c.close();
+        }
+      }
       if (t) {
         console.log("HEDEF: " + t.url + " | " + t.title);
         cdp = await connect(t.webSocketDebuggerUrl);
         await cdp.send("Runtime.enable");
-        await cdp.send("Page.enable").catch(() => {});
-        // Sayfa gerçekten yüklenene kadar bekle
         for (let k = 0; k < 20; k++) {
           const href = await ev("location.href").catch(() => "?");
           const len = await ev("document.body ? document.body.innerText.length : -1").catch(() => -2);
@@ -59,15 +77,9 @@ async function launch() {
         const html = await ev("document.documentElement.outerHTML").catch((e) => "ERR " + e.message);
         console.log("YÜKLENMEDİ. href=" + (await ev("location.href").catch(() => "?")) + " html=" + String(html).replace(/\s+/g, " ").slice(0, 900));
         console.log("Hatalar: " + consoleErrors.slice(0, 5).join(" | "));
-        console.log("Yeniden yükleniyor...");
-        await cdp.send("Page.reload", { ignoreCache: true }).catch((e) => console.log("reload hata " + e.message));
-        await sleep(8000);
-        const html2 = await ev("document.documentElement.outerHTML").catch((e) => "ERR " + e.message);
-        console.log("RELOAD SONRASI html=" + String(html2).replace(/\s+/g, " ").slice(0, 900));
-        console.log("Hatalar: " + consoleErrors.slice(0, 5).join(" | "));
         return;
       }
-    } catch {}
+    } catch (e) { if (i % 10 === 0) console.log("t=" + i + "s bekleniyor: " + e.message); }
     await sleep(1000);
   }
   throw new Error("Uygulamanın penceresi bulunamadı (CDP)");
