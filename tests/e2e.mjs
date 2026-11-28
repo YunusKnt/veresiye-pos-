@@ -10,6 +10,8 @@ let browser = null;
 let page = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("zaman aşımı: " + label)), ms))]);
+setTimeout(() => { console.log("WATCHDOG: 6 dakika doldu, test zorla kapatıldı"); process.exit(2); }, 360000);
 
 async function launch() {
   app = spawn(EXE, [], {
@@ -23,7 +25,7 @@ async function launch() {
       const ctx = browser.contexts()[0];
       if (ctx && ctx.pages().length) {
         for (const pg of ctx.pages()) {
-          console.log("SAYFA: " + pg.url() + " | başlık: " + (await pg.title().catch(() => "?")));
+          console.log("SAYFA: " + pg.url());
         }
         page = ctx.pages().find((pg) => /tauri|localhost|index/.test(pg.url())) || ctx.pages()[0];
         page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
@@ -52,7 +54,7 @@ async function step(name, fn) {
     results.push([name, false, msg]);
     console.log("FAIL  " + name + " -> " + msg);
     try {
-      const txt = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 600);
+      const txt = (await withTimeout(page.locator("body").innerText({ timeout: 5000 }), 8000, "body")).replace(/\s+/g, " ").slice(0, 600);
       console.log("      ekran metni: " + txt);
     } catch {}
   }
@@ -71,7 +73,7 @@ await launch();
 
 await sleep(8000);
 console.log("TANI url=" + page.url());
-console.log("TANI html=" + (await page.content().catch((e) => "ERR " + e)).replace(/\s+/g, " ").slice(0, 1500));
+console.log("TANI html=" + (await withTimeout(page.content(), 10000, "page.content").catch((e) => "ERR " + e.message)).replace(/\s+/g, " ").slice(0, 1500));
 page.on("requestfailed", (r) => console.log("REQFAIL " + r.url() + " " + (r.failure()?.errorText || "")));
 await step("1. Açılış: giriş ekranı görünür", async () => {
   await page.locator('input[type="password"]').first().waitFor({ timeout: 30000 });
