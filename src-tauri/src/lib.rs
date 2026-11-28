@@ -1,0 +1,298 @@
+pub mod auth;
+pub mod backup;
+pub mod commands;
+pub mod db;
+pub mod drafts;
+pub mod error;
+pub mod ledger;
+pub mod migration;
+pub mod models;
+pub mod reports;
+pub mod sync;
+
+use std::sync::Mutex;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager,
+};
+use tauri_plugin_autostart::MacosLauncher;
+
+use crate::db::{bootstrap_local_shop, open_crash_safe_db, AppState};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("App data dizini alinamadi");
+            let db_path = data_dir.join("veresiye.db");
+            let backup_dir = data_dir.join("backups");
+
+            let mut conn = open_crash_safe_db(&db_path)
+                .expect("Cokme-guvenli SQLite veritabani acilamadi");
+            let (shop_id, _admin_id, device_id) = bootstrap_local_shop(
+                &mut conn,
+                "Varsayilan Market",
+                "Isletme Sahibi",
+                "admin@local",
+            )
+            .expect("Varsayilan isletme olusturulamadi");
+
+            // Ensure today's automatic rolling local snapshot exists on startup
+            let _ = backup::ensure_daily_backup(&conn, &backup_dir);
+
+            app.manage(AppState {
+                conn: Mutex::new(conn),
+                db_path,
+                backup_dir,
+                device_id,
+            });
+
+            // Windows System Tray icon for 1-click reopen
+            let open_item = MenuItem::with_id(app, "open", "VeresiyePro'yu Aç", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+            let _tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("VeresiyePro — Veresiye Takip")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            // Background offline-first outbox sync worker (every 30s)
+            let sync_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    let state = sync_handle.state::<AppState>();
+                    let _ = sync::run_sync_cycle(&state.conn, &shop_id).await;
+                }
+            });
+
+            // Background daily auto-backup scheduler (checks hourly)
+            let backup_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                    let state = backup_handle.state::<AppState>();
+                    if let Ok(conn) = state.conn.lock() {
+                        let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_db_health,
+            commands::get_session_context,
+            commands::restore_cached_session,
+            commands::login_with_password,
+            commands::unlock_with_pin,
+            commands::logout,
+            commands::create_cashier_user,
+            commands::configure_cloud_sync,
+            commands::get_sync_status,
+            commands::sync_now,
+            commands::commit_import_batch,
+            commands::rollback_import_batch,
+            commands::list_import_batches,
+            commands::export_full_shop_json,
+            commands::get_period_report,
+            commands::get_dashboard_summary,
+            commands::list_customers_with_balances,
+            commands::create_customer,
+            commands::update_customer,
+            commands::get_customer_balance,
+            commands::record_debt,
+            commands::record_collection,
+            commands::record_opening_balance,
+            commands::write_off_small_change,
+            commands::void_ledger_entry,
+            commands::list_customer_ledger,
+            commands::upsert_draft,
+            commands::list_recoverable_drafts,
+            commands::discard_draft,
+            commands::create_manual_backup,
+            commands::list_local_backups,
+            commands::restore_from_backup,
+        ])
+        .run(tauri::generate_context!())
+        .expect("VeresiyePro baslatilirken hata olustu");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{CreateCashierInput, LoginPasswordInput, UnlockPinInput};
+    use crate::db::{
+        bootstrap_local_shop, new_uuid_v7, now_iso8601, open_crash_safe_db,
+        verify_crash_safety_pragmas,
+    };
+    use crate::migration::{CommitImportInput, DuplicateStrategy, ImportRowInput};
+    use crate::models::{CreateCustomerInput, PaymentMethod, RecordCollectionInput, RecordDebtInput};
+    use crate::sync::{RemoteCustomerPayload, RemoteLedgerEntryPayload};
+    use tempfile::TempDir;
+
+    fn setup_test_env() -> (TempDir, rusqlite::Connection, String, String, String) {
+        let dir = TempDir::new().expect("tempdir");
+        let db_path = dir.path().join("test_veresiye.db");
+        let mut conn = open_crash_safe_db(&db_path).expect("open db");
+        let (shop_id, admin_id, device_id) =
+            bootstrap_local_shop(&mut conn, "Test Bakkali", "Ahmet Usta", "05551112233")
+                .expect("bootstrap");
+        (dir, conn, shop_id, admin_id, device_id)
+    }
+
+    #[test]
+    fn test_daily_auto_backup_idempotent_and_restore() {
+        let (dir, mut conn, shop_id, admin_id, device_id) = setup_test_env();
+        let backup_dir = dir.path().join("backups");
+
+        // 1st call today creates snapshot; 2nd call today is a no-op
+        let first = backup::ensure_daily_backup(&conn, &backup_dir).expect("daily 1");
+        assert!(first.is_some());
+        let second = backup::ensure_daily_backup(&conn, &backup_dir).expect("daily 2");
+        assert!(second.is_none());
+
+        let snap_path = first.unwrap();
+        // Add a new customer AFTER snapshot, then restore snapshot -> customer disappears cleanly
+        let cust = ledger::create_customer(
+            &mut conn,
+            CreateCustomerInput {
+                shop_id: shop_id.clone(),
+                full_name: "Sonradan Eklenen".to_string(),
+                nickname: None,
+                phone: None,
+                address: None,
+                note: None,
+                credit_limit_kurus: 0,
+                due_days: 30,
+                created_by: admin_id.clone(),
+            },
+        )
+        .expect("cust");
+        assert!(ledger::get_customer_balance(&conn, &cust.customer_id).is_ok());
+
+        backup::restore_from_backup(&mut conn, &backup_dir, &snap_path, &admin_id)
+            .expect("restore");
+        assert!(ledger::get_customer_balance(&conn, &cust.customer_id).is_err());
+
+        // Suppress unused warnings in minimal test harness
+        let _ = (
+            verify_crash_safety_pragmas(&conn),
+            device_id,
+            LoginPasswordInput {
+                email_or_phone: String::new(),
+                password: String::new(),
+            },
+            UnlockPinInput {
+                user_id: String::new(),
+                pin: String::new(),
+            },
+            CreateCashierInput {
+                admin_user_id: String::new(),
+                shop_id: String::new(),
+                full_name: String::new(),
+                email_or_phone: String::new(),
+                password: String::new(),
+                pin: String::new(),
+            },
+            CommitImportInput {
+                shop_id: String::new(),
+                source_filename: String::new(),
+                duplicate_strategy: DuplicateStrategy::Merge,
+                rows: vec![ImportRowInput {
+                    full_name: String::new(),
+                    nickname: None,
+                    phone: None,
+                    address: None,
+                    note: None,
+                    balance_kurus: 0,
+                }],
+                actor_user_id: String::new(),
+                device_id: String::new(),
+            },
+            RecordDebtInput {
+                shop_id: String::new(),
+                customer_id: String::new(),
+                amount_kurus: 0,
+                note: None,
+                items: vec![],
+                created_by: String::new(),
+                device_id: String::new(),
+            },
+            RecordCollectionInput {
+                shop_id: String::new(),
+                customer_id: String::new(),
+                amount_kurus: 0,
+                payment_method: PaymentMethod::Nakit,
+                note: None,
+                created_by: String::new(),
+                device_id: String::new(),
+            },
+            RemoteCustomerPayload {
+                id: new_uuid_v7(),
+                shop_id: String::new(),
+                full_name: String::new(),
+                nickname: String::new(),
+                phone: String::new(),
+                address: String::new(),
+                note: String::new(),
+                credit_limit_kurus: 0,
+                due_days: 30,
+                status: String::new(),
+                created_by: String::new(),
+                created_at: now_iso8601(),
+                updated_at: now_iso8601(),
+            },
+            RemoteLedgerEntryPayload {
+                id: new_uuid_v7(),
+                shop_id: String::new(),
+                customer_id: String::new(),
+                entry_type: String::new(),
+                signed_amount_kurus: 1,
+                payment_method: None,
+                note: String::new(),
+                reverses_entry_id: None,
+                import_batch_id: None,
+                created_by: String::new(),
+                device_id: String::new(),
+                created_at: now_iso8601(),
+            },
+        );
+    }
+}

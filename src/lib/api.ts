@@ -1,0 +1,197 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AuthSessionView,
+  CommitImportResult,
+  CustomerBalance,
+  CustomerFilter,
+  CustomerStatus,
+  DashboardSummary,
+  DbHealthStatus,
+  DraftFormType,
+  DraftRecord,
+  DuplicateStrategy,
+  ImportBatchRecord,
+  LedgerEntryRecord,
+  LedgerItemInput,
+  PaymentMethod,
+  PeriodReport,
+  RollbackImportResult,
+  SessionContext,
+  SyncRunResult,
+  SyncStatusInfo,
+  UserSummary,
+} from "../types/domain";
+
+export const api = {
+  getDbHealth: () => invoke<DbHealthStatus>("get_db_health"),
+  getSessionContext: () => invoke<SessionContext>("get_session_context"),
+
+  // Phase 3 Auth
+  restoreCachedSession: () => invoke<AuthSessionView | null>("restore_cached_session"),
+  loginWithPassword: (input: { email_or_phone: string; password: string }) =>
+    invoke<AuthSessionView>("login_with_password", { input }),
+  unlockWithPin: (input: { user_id: string; pin: string }) =>
+    invoke<AuthSessionView>("unlock_with_pin", { input }),
+  logout: () => invoke<void>("logout"),
+  createCashierUser: (input: {
+    admin_user_id: string;
+    shop_id: string;
+    full_name: string;
+    email_or_phone: string;
+    password: string;
+    pin: string;
+  }) => invoke<UserSummary>("create_cashier_user", { input }),
+
+  // Phase 3 Cloud Sync
+  configureCloudSync: (input: {
+    shop_id: string;
+    supabase_url: string;
+    supabase_anon_key: string;
+  }) => invoke<SyncStatusInfo>("configure_cloud_sync", { input }),
+  getSyncStatus: (shopId: string) => invoke<SyncStatusInfo>("get_sync_status", { shopId }),
+  syncNow: (shopId: string) => invoke<SyncRunResult>("sync_now", { shopId }),
+
+  // Phase 4 Migration & Reports
+  commitImportBatch: (input: {
+    shop_id: string;
+    source_filename: string;
+    duplicate_strategy: DuplicateStrategy;
+    rows: Array<{
+      full_name: string;
+      nickname?: string;
+      phone?: string;
+      address?: string;
+      note?: string;
+      balance_kurus: number;
+    }>;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<CommitImportResult>("commit_import_batch", { input }),
+
+  rollbackImportBatch: (
+    shopId: string,
+    batchId: string,
+    actorUserId: string,
+    deviceId: string
+  ) =>
+    invoke<RollbackImportResult>("rollback_import_batch", {
+      shopId,
+      batchId,
+      actorUserId,
+      deviceId,
+    }),
+
+  listImportBatches: (shopId: string) =>
+    invoke<ImportBatchRecord[]>("list_import_batches", { shopId }),
+
+  exportFullShopJson: (shopId: string, actorUserId: string) =>
+    invoke<string>("export_full_shop_json", { shopId, actorUserId }),
+
+  getPeriodReport: (
+    shopId: string,
+    startDate: string,
+    endDate: string,
+    inactiveDays: number
+  ) =>
+    invoke<PeriodReport>("get_period_report", {
+      shopId,
+      startDate,
+      endDate,
+      inactiveDays,
+    }),
+
+  // Counter & Ledger
+  getDashboardSummary: (shopId: string) =>
+    invoke<DashboardSummary>("get_dashboard_summary", { shopId }),
+
+  listCustomersWithBalances: (
+    shopId: string,
+    searchQuery?: string,
+    filter?: CustomerFilter
+  ) =>
+    invoke<CustomerBalance[]>("list_customers_with_balances", {
+      shopId,
+      searchQuery: searchQuery || null,
+      filter: filter || "aktif",
+    }),
+
+  createCustomer: (input: {
+    shop_id: string;
+    full_name: string;
+    nickname?: string;
+    phone?: string;
+    address?: string;
+    note?: string;
+    credit_limit_kurus: number;
+    due_days: number;
+    created_by: string;
+  }) => invoke<CustomerBalance>("create_customer", { input }),
+
+  updateCustomer: (input: {
+    id: string;
+    shop_id: string;
+    full_name: string;
+    nickname?: string;
+    phone?: string;
+    address?: string;
+    note?: string;
+    credit_limit_kurus: number;
+    due_days: number;
+    status: CustomerStatus;
+    actor_user_id: string;
+  }) => invoke<CustomerBalance>("update_customer", { input }),
+
+  getCustomerBalance: (customerId: string) =>
+    invoke<CustomerBalance>("get_customer_balance", { customerId }),
+
+  recordDebt: (input: {
+    shop_id: string;
+    customer_id: string;
+    amount_kurus: number;
+    note?: string;
+    items: LedgerItemInput[];
+    created_by: string;
+    device_id: string;
+  }) => invoke<LedgerEntryRecord>("record_debt", { input }),
+
+  recordCollection: (input: {
+    shop_id: string;
+    customer_id: string;
+    amount_kurus: number;
+    payment_method: PaymentMethod;
+    note?: string;
+    created_by: string;
+    device_id: string;
+  }) => invoke<LedgerEntryRecord>("record_collection", { input }),
+
+  writeOffSmallChange: (input: {
+    shop_id: string;
+    customer_id: string;
+    actor_user_id: string;
+    device_id: string;
+    max_abs_kurus: number;
+  }) => invoke<LedgerEntryRecord>("write_off_small_change", { input }),
+
+  voidLedgerEntry: (input: {
+    shop_id: string;
+    target_entry_id: string;
+    reason: string;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<LedgerEntryRecord>("void_ledger_entry", { input }),
+
+  listCustomerLedger: (customerId: string) =>
+    invoke<LedgerEntryRecord[]>("list_customer_ledger", { customerId }),
+
+  upsertDraft: (input: {
+    draft_key: string;
+    form_type: DraftFormType;
+    customer_id?: string | null;
+    payload_json: string;
+    operator_id?: string | null;
+  }) => invoke<DraftRecord>("upsert_draft", { input }),
+
+  listRecoverableDrafts: () => invoke<DraftRecord[]>("list_recoverable_drafts"),
+  discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
+  createManualBackup: () => invoke<string>("create_manual_backup"),
+};
