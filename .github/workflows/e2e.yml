@@ -1,0 +1,27 @@
+name: e2e-test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tests/e2e.mjs", ".github/workflows/e2e.yml"]
+jobs:
+  e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install
+      - name: Test-only config (debug port enabled)
+        shell: pwsh
+        run: |
+          node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.app.windows[0].additionalBrowserArgs='--remote-debugging-port=9222 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection';fs.writeFileSync(p,JSON.stringify(c,null,2));"
+      - run: npm run tauri build -- --no-bundle
+      - name: E2E UI test
+        shell: pwsh
+        run: |
+          npm install --no-save playwright-core
+          $env:EXE = "$PWD\src-tauri\target\release\veresiye-pos.exe"
+          node tests/e2e.mjs
