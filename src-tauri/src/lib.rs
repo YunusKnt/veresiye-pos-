@@ -110,7 +110,7 @@ pub fn run() {
                     let state = backup_handle.state::<AppState>();
                     if let Ok(conn) = state.conn.lock() {
                         let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
-                    }
+                    };
                 }
             });
 
