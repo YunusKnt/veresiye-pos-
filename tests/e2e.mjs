@@ -22,7 +22,10 @@ async function launch() {
       browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
       const ctx = browser.contexts()[0];
       if (ctx && ctx.pages().length) {
-        page = ctx.pages()[0];
+        for (const pg of ctx.pages()) {
+          console.log("SAYFA: " + pg.url() + " | başlık: " + (await pg.title().catch(() => "?")));
+        }
+        page = ctx.pages().find((pg) => /tauri|localhost|index/.test(pg.url())) || ctx.pages()[0];
         page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
         page.on("pageerror", (e) => consoleErrors.push("PAGEERROR " + e.message));
         return;
@@ -66,6 +69,10 @@ const T = 15000;
 
 await launch();
 
+await sleep(8000);
+console.log("TANI url=" + page.url());
+console.log("TANI html=" + (await page.content().catch((e) => "ERR " + e)).replace(/\s+/g, " ").slice(0, 1500));
+page.on("requestfailed", (r) => console.log("REQFAIL " + r.url() + " " + (r.failure()?.errorText || "")));
 await step("1. Açılış: giriş ekranı görünür", async () => {
   await page.locator('input[type="password"]').first().waitFor({ timeout: 30000 });
 });
