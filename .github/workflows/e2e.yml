@@ -23,6 +23,5 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: |
-          npm install --no-save playwright-core
           $env:EXE = "$PWD\src-tauri\target\release\veresiye-pos.exe"
           node tests/e2e.mjs

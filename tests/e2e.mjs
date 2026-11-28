@@ -1,150 +1,171 @@
-// Uçtan uca (E2E) test: gerçek VeresiyePro penceresini WebView2 üzerinden sürer.
-import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
+// Uçtan uca (E2E) test: VeresiyePro penceresini ham CDP (WebSocket) ile sürer. Harici paket gerekmez (Node 22).
+import { spawn, spawnSync } from "node:child_process";
 
 const EXE = process.env.EXE;
 const results = [];
 const consoleErrors = [];
 let app = null;
-let browser = null;
-let page = null;
+let cdp = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("zaman aşımı: " + label)), ms))]);
 setTimeout(() => { console.log("WATCHDOG: 6 dakika doldu, test zorla kapatıldı"); process.exit(2); }, 360000);
 
-async function launch() {
-  app = spawn(EXE, [], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
-    stdio: "ignore",
-    detached: false,
+function connect(url) {
+  return new Promise((res, rej) => {
+    const ws = new WebSocket(url);
+    let id = 0;
+    const pend = new Map();
+    ws.onopen = () => res({
+      send: (method, params = {}) => new Promise((r, j) => {
+        const i = ++id;
+        pend.set(i, { r, j });
+        ws.send(JSON.stringify({ id: i, method, params }));
+      }),
+      close: () => { try { ws.close(); } catch {} },
+    });
+    ws.onmessage = (m) => {
+      const d = JSON.parse(m.data);
+      if (d.id && pend.has(d.id)) {
+        const p = pend.get(d.id); pend.delete(d.id);
+        d.error ? p.j(new Error(d.error.message)) : p.r(d.result);
+      } else if (d.method === "Runtime.exceptionThrown") {
+        consoleErrors.push("EXC " + JSON.stringify(d.params).slice(0, 250));
+      } else if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") {
+        consoleErrors.push("CONSOLE " + JSON.stringify(d.params.args?.map((a) => a.value ?? a.description)).slice(0, 250));
+      }
+    };
+    ws.onerror = () => rej(new Error("ws hata"));
   });
-  for (let i = 0; i < 60; i++) {
+}
+
+async function launch() {
+  app = spawn(EXE, [], { stdio: "ignore" });
+  for (let i = 0; i < 90; i++) {
     try {
-      browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
-      const ctx = browser.contexts()[0];
-      if (ctx && ctx.pages().length) {
-        for (const pg of ctx.pages()) {
-          console.log("SAYFA: " + pg.url());
-        }
-        page = ctx.pages().find((pg) => /tauri|localhost|index/.test(pg.url())) || ctx.pages()[0];
-        page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
-        page.on("pageerror", (e) => consoleErrors.push("PAGEERROR " + e.message));
+      const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+      const t = list.find((x) => x.type === "page" && /tauri\.localhost|localhost/.test(x.url));
+      if (t) {
+        console.log("HEDEF: " + t.url + " | " + t.title);
+        cdp = await connect(t.webSocketDebuggerUrl);
+        await cdp.send("Runtime.enable");
         return;
       }
     } catch {}
     await sleep(1000);
   }
-  throw new Error("Uygulamaya bağlanılamadı (CDP)");
+  throw new Error("Uygulamanın penceresi bulunamadı (CDP)");
 }
 
 async function quit() {
-  try { await browser?.close(); } catch {}
-  try { spawn("taskkill", ["/F", "/IM", "veresiye-pos.exe"], { stdio: "ignore" }); } catch {}
+  try { cdp?.close(); } catch {}
+  spawnSync("taskkill", ["/F", "/IM", "veresiye-pos.exe"], { stdio: "ignore" });
   await sleep(4000);
 }
 
+async function ev(expr) {
+  const r = await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error("JS hata: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+}
+async function waitFor(expr, label, ms = 15000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    try { if (await ev(expr)) return; } catch {}
+    await sleep(300);
+  }
+  throw new Error("zaman aşımı: " + label);
+}
+const bodyHas = (txt) => `document.body && document.body.innerText.includes(${JSON.stringify(txt)})`;
+const exists = (sel) => `!!document.querySelector(${JSON.stringify(sel)})`;
+async function setVal(sel, v) {
+  const ok = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return false;
+    const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto,'value').set.call(el,${JSON.stringify(v)});
+    el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+  if (!ok) throw new Error("alan bulunamadı: " + sel);
+}
+async function clickText(re) {
+  const ok = await ev(`(()=>{const r=new RegExp(${JSON.stringify(re)});const b=[...document.querySelectorAll('button')].find(x=>r.test(x.innerText)&&!x.disabled);if(!b)return false;b.click();return true;})()`);
+  if (!ok) throw new Error("buton bulunamadı: " + re);
+}
 async function step(name, fn) {
   try {
     await fn();
-    results.push([name, true, ""]);
+    results.push([name, true]);
     console.log("PASS  " + name);
   } catch (e) {
-    const msg = String(e.message || e).split("\n")[0].slice(0, 300);
-    results.push([name, false, msg]);
-    console.log("FAIL  " + name + " -> " + msg);
+    results.push([name, false]);
+    console.log("FAIL  " + name + " -> " + String(e.message).slice(0, 300));
     try {
-      const txt = (await withTimeout(page.locator("body").innerText({ timeout: 5000 }), 8000, "body")).replace(/\s+/g, " ").slice(0, 600);
+      const txt = String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 500);
       console.log("      ekran metni: " + txt);
     } catch {}
   }
 }
-
 async function login() {
-  await page.locator('input[type="password"]').first().waitFor({ timeout: 30000 });
-  await page.locator('input[type="password"]').first().fill("1234");
-  await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: /Yeni Müşteri/ }).first().waitFor({ timeout: 20000 });
+  await waitFor(exists('input[type="password"]'), "PIN alanı", 30000);
+  await setVal('input[type="password"]', "1234");
+  await ev(`document.querySelector('input[type="password"]').form.requestSubmit()`);
+  await waitFor(bodyHas("Yeni Müşteri"), "ana ekran", 20000);
 }
 
-const T = 15000;
-
 await launch();
+await sleep(3000);
+console.log("TANI: " + JSON.stringify(await ev(`({href:location.href,ready:document.readyState,title:document.title,len:document.body?document.body.innerText.length:-1,text:(document.body?document.body.innerText:'').replace(/\\s+/g,' ').slice(0,200)})`).catch((e) => "ERR " + e.message)));
 
-await sleep(8000);
-try {
-  const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
-  for (const t of list) console.log("HEDEF: " + t.type + " | " + t.url + " | " + t.title);
-} catch (e) { console.log("HEDEF listesi alınamadı: " + e.message); }
-for (const c of browser.contexts()) for (const pg of c.pages()) console.log("PW SAYFA: " + pg.url());
-console.log("TANI url=" + page.url());
-console.log("TANI html=" + (await withTimeout(page.content(), 10000, "page.content").catch((e) => "ERR " + e.message)).replace(/\s+/g, " ").slice(0, 1500));
-page.on("requestfailed", (r) => console.log("REQFAIL " + r.url() + " " + (r.failure()?.errorText || "")));
-await step("1. Açılış: giriş ekranı görünür", async () => {
-  await page.locator('input[type="password"]').first().waitFor({ timeout: 30000 });
+await step("1. Açılış: giriş ekranı dolu ve görünür", async () => {
+  await waitFor(exists('input[type="password"]'), "PIN alanı", 30000);
+  await waitFor(bodyHas("PIN"), "PIN metni");
 });
-
 await step("2. PIN 1234 ile giriş", login);
-
-await step("3. Yanlış PIN reddedilir (çıkış gerektirmez, sadece ana ekranda kontrol)", async () => {
-  // Ana ekranda olduğumuz için sadece başlık/butonlar var mı bakıyoruz
-  await page.getByRole("button", { name: /Borç Ekle/ }).first().waitFor({ timeout: T });
+await step("3. Yeni müşteri ekle", async () => {
+  await clickText("Yeni Müşteri");
+  await waitFor(exists('input[placeholder="Örn: Ahmet Yılmaz"]'), "müşteri formu");
+  await setVal('input[placeholder="Örn: Ahmet Yılmaz"]', "Test Müşteri");
+  await setVal('input[placeholder="Örn: Köşedeki Ahmet Abi"]', "Deneme Lakap");
+  await setVal('input[placeholder="1000,00"]', "1000,00");
+  await clickText("Müşteriyi Kaydet");
+  await waitFor(`!${exists('input[placeholder="Örn: Ahmet Yılmaz"]')} && ${bodyHas("Test Müşteri")}`, "müşteri listede");
 });
-
-await step("4. Yeni müşteri ekle (F4 formu)", async () => {
-  await page.getByRole("button", { name: /Yeni Müşteri/ }).first().click();
-  await page.getByPlaceholder("Örn: Ahmet Yılmaz").fill("Test Müşteri");
-  await page.getByPlaceholder("Örn: Köşedeki Ahmet Abi").fill("Deneme Lakap");
-  await page.getByPlaceholder("1000,00").fill("1000,00");
-  await page.getByRole("button", { name: /Müşteriyi Kaydet/ }).click();
-  await page.getByText("Test Müşteri").first().waitFor({ timeout: T });
+await step("4. Borç yaz: 145,50 ₺", async () => {
+  await clickText("Borç Ekle");
+  await waitFor(exists('input[placeholder="Örn: 145,50"]'), "borç formu");
+  await setVal('input[placeholder="Örn: 145,50"]', "145,50");
+  await setVal('input[placeholder="Ekmek, süt, sigara..."]', "ekmek süt");
+  await clickText("Borcu Kaydet");
+  await waitFor(`!${exists('input[placeholder="Örn: 145,50"]')} && ${bodyHas("145,50 ₺")}`, "bakiye 145,50");
 });
-
-await step("5. Borç yaz: 145,50 ₺ görünür", async () => {
-  await page.getByRole("button", { name: /Borç Ekle/ }).first().click();
-  await page.getByPlaceholder("Örn: 145,50").fill("145,50");
-  await page.getByPlaceholder("Ekmek, süt, sigara...").fill("ekmek süt");
-  await page.getByRole("button", { name: /Borcu Kaydet/ }).click();
-  await page.getByText("145,50 ₺").first().waitFor({ timeout: T });
+await step("5. Tahsilat al: bakiye 100,00 ₺", async () => {
+  await clickText("Tahsilat Al");
+  await waitFor(exists('input[placeholder="Örn: 500,00"]'), "tahsilat formu");
+  await setVal('input[placeholder="Örn: 500,00"]', "45,50");
+  await clickText("Tahsilatı Kaydet");
+  await waitFor(`!${exists('input[placeholder="Örn: 500,00"]')} && ${bodyHas("100,00 ₺")}`, "bakiye 100,00");
 });
-
-await step("6. Tahsilat al: bakiye 100,00 ₺ olur", async () => {
-  await page.getByRole("button", { name: /Tahsilat Al/ }).first().click();
-  await page.getByPlaceholder("Örn: 500,00").fill("45,50");
-  await page.getByRole("button", { name: /Tahsilatı Kaydet/ }).click();
-  await page.getByText("100,00 ₺").first().waitFor({ timeout: T });
+await step("6. Türkçe karakterden bağımsız arama", async () => {
+  await setVal('input[placeholder^="Ad, lakap"]', "deneme lakap");
+  await waitFor(bodyHas("Test Müşteri"), "arama sonucu");
+  await setVal('input[placeholder^="Ad, lakap"]', "");
 });
-
-await step("7. Türkçe karakterden bağımsız arama (Ctrl+K)", async () => {
-  const box = page.getByPlaceholder(/Ad, lakap/);
-  await box.fill("deneme lakap");
-  await page.getByText("Test Müşteri").first().waitFor({ timeout: T });
-  await box.fill("");
+await step("7. Limit aşımı uyarısı (1000 ₺ limit, 5000 ₺ borç)", async () => {
+  await clickText("Borç Ekle");
+  await waitFor(exists('input[placeholder="Örn: 145,50"]'), "borç formu");
+  await setVal('input[placeholder="Örn: 145,50"]', "5000,00");
+  await waitFor(`document.body.innerText.toLowerCase().includes('limit')`, "limit uyarısı", 5000);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(500);
 });
-
-await step("8. Hiç ödenmemiş 5.000 ₺ borç limit uyarısı verir ya da kaydı engeller", async () => {
-  await page.getByRole("button", { name: /Borç Ekle/ }).first().click();
-  await page.getByPlaceholder("Örn: 145,50").fill("5000,00");
-  const txt = (await page.locator("body").innerText()).toLowerCase();
-  const warned = txt.includes("limit");
-  console.log("      limit uyarısı metni var mı: " + warned);
-  if (!warned) throw new Error("Limit aşımı uyarısı görünmedi");
-  await page.keyboard.press("Escape");
-});
-
-await step("9. Konsol hatası yok", async () => {
+await step("8. Konsol/JS hatası yok", async () => {
   if (consoleErrors.length) throw new Error(consoleErrors.slice(0, 3).join(" | "));
 });
 
 await quit();
 await launch();
-
-await step("10. Yeniden başlatma sonrası veri kalıcı (müşteri + 100,00 ₺)", async () => {
+await step("9. Yeniden başlatma sonrası veri kalıcı (müşteri + 100,00 ₺)", async () => {
   await login();
-  await page.getByText("Test Müşteri").first().waitFor({ timeout: T });
-  await page.getByText("100,00 ₺").first().waitFor({ timeout: T });
+  await waitFor(`${bodyHas("Test Müşteri")} && ${bodyHas("100,00 ₺")}`, "kalıcı veri", 20000);
 });
-
 await quit();
 
 const failed = results.filter((r) => !r[1]);
