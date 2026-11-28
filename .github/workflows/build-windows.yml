@@ -20,3 +20,26 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
+      - name: Core tests
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test --release
+      - name: Install and launch smoke test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Write-Host "Installer: $($setup.FullName) $($setup.Length) bytes"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
+          Start-Sleep -Seconds 5
+          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "veresiye" -and $_.Name -notmatch "unins|uninstall" } | Select-Object -First 1
+          if (-not $exe) { Write-Host "NO INSTALLED EXE FOUND"; exit 1 }
+          Write-Host "Installed exe: $($exe.FullName)"
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $p.Refresh()
+          Write-Host "Running: $(-not $p.HasExited)"
+          if ($p.HasExited) { Write-Host "Exit code: $($p.ExitCode)"; exit 1 }
+          Write-Host "Main window title: '$($p.MainWindowTitle)' Responding: $($p.Responding)"
+          Get-Process | Where-Object { $_.ProcessName -match "veresiye|msedgewebview2" } | Format-Table ProcessName,Id,MainWindowTitle
