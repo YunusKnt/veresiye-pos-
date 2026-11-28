@@ -69,3 +69,12 @@ jobs:
         with:
           name: screenshots
           path: shots/*.png
+      - name: E2E UI test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Get-Process veresiye-pos -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $env:EXE = "$env:LOCALAPPDATA\VeresiyePro\veresiye-pos.exe"
+          npm install --no-save playwright-core
+          node tests/e2e.mjs
