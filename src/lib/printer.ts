@@ -84,13 +84,27 @@ export function printCustomerStatement(
 </body>
 </html>`;
 
-  const win = window.open("", "_blank", isThermal ? "width=360,height=640" : "width=900,height=720");
-  if (!win) return;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
+  // Tauri/WebView2 does not open window.open() popups, so print from a hidden iframe instead.
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText =
+    "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) {
+    frame.remove();
+    return;
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  const cleanup = () => window.setTimeout(() => frame.remove(), 1000);
+  win.addEventListener("afterprint", cleanup);
   window.setTimeout(() => {
+    win.focus();
     win.print();
-  }, 200);
+    // Fallback cleanup in case afterprint never fires.
+    window.setTimeout(() => frame.remove(), 120000);
+  }, 250);
 }
