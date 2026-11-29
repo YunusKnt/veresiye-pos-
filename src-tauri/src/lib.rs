@@ -94,24 +94,22 @@ pub fn run() {
 
             // Background offline-first outbox sync worker (every 30s)
             let sync_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(30));
-                    let state = sync_handle.state::<AppState>();
-                    let _ = sync::run_sync_cycle(&state.conn, &shop_id).await;
-                }
+            // NOT: Async havuzda std::thread::sleep kullanmak havuzdaki iş parçacıklarını bloke edip
+            // arayüzün hiç yüklenmemesine yol açar (az çekirdekli PC'ler). Ayrı OS thread kullanıyoruz.
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let state = sync_handle.state::<AppState>();
+                let _ = tauri::async_runtime::block_on(sync::run_sync_cycle(&state.conn, &shop_id));
             });
 
             // Background daily auto-backup scheduler (checks hourly)
             let backup_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(3600));
-                    let state = backup_handle.state::<AppState>();
-                    if let Ok(conn) = state.conn.lock() {
-                        let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
-                    };
-                }
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                let state = backup_handle.state::<AppState>();
+                if let Ok(conn) = state.conn.lock() {
+                    let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
+                };
             });
 
             Ok(())
