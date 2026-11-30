@@ -9,6 +9,7 @@ import {
   FileUp,
   Lock,
   LogOut,
+  MessageCircle,
   MinusCircle,
   Moon,
   PlusCircle,
@@ -31,6 +32,8 @@ import { ImportWizardModal } from "./components/ImportWizardModal";
 import { ReportsModal } from "./components/ReportsModal";
 import { RestoreModal } from "./components/RestoreModal";
 import { DebtorListModal } from "./components/DebtorListModal";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { WhatsAppSummaryModal } from "./components/WhatsAppSummaryModal";
 import type {
   AuthSessionView,
   BackupStatus,
@@ -51,7 +54,8 @@ type ActiveModal =
   | { kind: "import_wizard" }
   | { kind: "reports" }
   | { kind: "restore" }
-  | { kind: "debtors" };
+  | { kind: "debtors" }
+  | { kind: "wa_summary" };
 
 const FILTER_TABS: Array<{ id: CustomerFilter; label: string }> = [
   { id: "aktif", label: "Aktif Cariler" },
@@ -190,6 +194,8 @@ export function App() {
         ? document.querySelector<HTMLInputElement>('[data-autofocus="drawer-amount"]')
         : searchInputRef.current;
       target?.focus();
+      // Defterden dönünce arama metni seçili gelir: yazınca eskisinin yerine geçer, Esc temizler.
+      if (!drawerCustomerId) target?.select();
     }, 50);
     return () => window.clearTimeout(id);
   }, [authSession, modal.kind, drawerCustomerId]);
@@ -242,10 +248,14 @@ export function App() {
           setModal({ kind: "none" });
         } else if (drawerCustomerId) {
           closeDrawer();
+        } else if (searchQuery !== "") {
+          // Ana ekranda Esc: aramayı temizle, tüm liste görünsün.
+          setSearchQuery("");
+          searchInputRef.current?.focus();
         }
       },
     }),
-    [authSession, pickerCustomers, drawerCustomerId, modal.kind, closeDrawer]
+    [authSession, pickerCustomers, drawerCustomerId, modal.kind, closeDrawer, searchQuery]
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -390,6 +400,15 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setModal({ kind: "wa_summary" })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+              WhatsApp Özet
+            </button>
+
+            <button
+              type="button"
               onClick={() => setModal({ kind: "sync_settings" })}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${syncBadge.cls}`}
             >
@@ -460,6 +479,8 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5">
+        <UpdateBanner onBeforeInstall={() => api.createManualBackup()} />
+
         {toast && (
           <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
             {toast}
@@ -742,6 +763,13 @@ export function App() {
             setModal({ kind: "none" });
             setDrawerCustomerId(id);
           }}
+        />
+      )}
+      {modal.kind === "wa_summary" && (
+        <WhatsAppSummaryModal
+          shopId={sessionCtx.shop_id}
+          shopName={sessionCtx.shop_name}
+          onClose={() => setModal({ kind: "none" })}
         />
       )}
       {modal.kind === "restore" && (

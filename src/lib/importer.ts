@@ -38,9 +38,10 @@ export interface ValidatedImportRow {
 function normalizeHeader(h: string): string {
   return h
     .trim()
+    .replace(/İ/g, "i")
+    .replace(/I/g, "i")
     .toLowerCase()
     .replace(/ı/g, "i")
-    .replace(/İ/g, "i")
     .replace(/ğ/g, "g")
     .replace(/ü/g, "u")
     .replace(/ş/g, "s")
@@ -54,7 +55,16 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   const mapping: Record<number, TargetField> = {};
   headers.forEach((raw, idx) => {
     const h = normalizeHeader(raw);
-    if (/(ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
+    // Terkon Veresiye 5 başlıkları: Cari Ünvan, Bakiye, T.Borç, T.Alacak, Son İşlem
+    if (/^(cari )?unvan$|^cari unvan$/.test(h)) {
+      mapping[idx] = "full_name";
+    } else if (/^t ?borc$|^toplam borc$/.test(h)) {
+      mapping[idx] = "debt";
+    } else if (/^t ?alacak$|^toplam alacak$/.test(h)) {
+      mapping[idx] = "credit";
+    } else if (/^son islem( tarihi)?$/.test(h)) {
+      mapping[idx] = "ignore";
+    } else if (/(ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
       mapping[idx] = "full_name";
     } else if (/(lakap|rumuz|kisaltma)/.test(h)) {
       mapping[idx] = "nickname";
@@ -137,8 +147,34 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
   return rows;
 }
 
+const TERKON_EXA_MESSAGE =
+  "Bu dosya Terkon Veresiye 5'in kendi yedek biçimidir (.exa) ve doğrudan okunamaz. " +
+  "Veresiye 5'te üst araç çubuğundaki «Excel'e Aktar» düğmesiyle müşteri listesini " +
+  ".xls / .xlsx olarak kaydedin, sonra o dosyayı seçin.";
+
+/** İlk 15 satırda hem ünvan/ad hem bakiye/borç sütunu olan satır başlıktır; yoksa 0. */
+function findHeaderRowIndex(rows: string[][]): number {
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const cells = rows[i].map(normalizeHeader);
+    const hasName = cells.some((c) => /(unvan|ad soyad|adi soyadi|musteri|isim)/.test(c));
+    const hasMoney = cells.some((c) => /(bakiye|borc|alacak)/.test(c));
+    if (hasName && hasMoney) return i;
+  }
+  return 0;
+}
+
+/** "Toplam", "Genel Toplam" gibi alt toplam satırları müşteri değildir. */
+function isTotalsRow(row: string[]): boolean {
+  const first = row.find((c) => c.trim().length > 0);
+  if (!first) return false;
+  return /^(genel )?toplam\b/.test(normalizeHeader(first));
+}
+
 export async function parseImportFile(file: File): Promise<ParsedImportFile> {
   const lower = file.name.toLowerCase();
+  if (lower.endsWith(".exa")) {
+    throw new Error(TERKON_EXA_MESSAGE);
+  }
   const buf = await file.arrayBuffer();
 
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
@@ -151,8 +187,10 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
     const strRows = matrix
       .map((r) => r.map((v) => String(v ?? "").trim()))
       .filter((r) => r.some((c) => c.length > 0));
-    const headers = strRows[0] ?? [];
-    const rawRows = strRows.slice(1);
+    // Terkon gibi programlar tablonun üstüne başlık/tarih satırı koyabilir: gerçek başlığı bul.
+    const headerIdx = findHeaderRowIndex(strRows);
+    const headers = strRows[headerIdx] ?? [];
+    const rawRows = strRows.slice(headerIdx + 1).filter((r) => !isTotalsRow(r));
     return {
       filename: file.name,
       encoding: "Binary (Excel)",

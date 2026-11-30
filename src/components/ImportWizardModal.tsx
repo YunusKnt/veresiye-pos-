@@ -90,7 +90,11 @@ export function ImportWizardModal({
       setParsed(result);
       setMapping(result.suggestedMapping);
     } catch (err) {
-      setError(`Dosya okunamadı: ${String(err)}`);
+      setError(
+        file.name.toLowerCase().endsWith(".exa") && err instanceof Error
+          ? err.message
+          : `Dosya okunamadı: ${String(err)}`
+      );
     }
   };
 
@@ -180,7 +184,7 @@ export function ImportWizardModal({
               Dosya Seç (.xlsx, .xls, .csv, .tsv, .json)
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv,.tsv,.json"
+                accept=".xlsx,.xls,.csv,.tsv,.json,.exa"
                 onChange={(e) => void handleFileChange(e)}
                 className="hidden"
               />

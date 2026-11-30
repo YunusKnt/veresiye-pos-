@@ -1,0 +1,38 @@
+# Sürüm yayını: "v1.1.1" gibi bir etiket (tag) atınca çalışır.
+# İmzalı kurulum dosyasını + latest.json'u GitHub Releases'e koyar; kurulu uygulamalar
+# açılışta yeni sürümü görür ve tek tıkla güncellenir (veriler AppData'da kalır, silinmez).
+# Gerekli secret'lar: TAURI_SIGNING_PRIVATE_KEY (+ varsa TAURI_SIGNING_PRIVATE_KEY_PASSWORD),
+# GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET.
+name: release-updater
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+      GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "VeresiyePro ${{ github.ref_name }}"
+          releaseBody: "VeresiyePro güncellemesi. Kurulu program açılışta bunu otomatik önerir."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          args: --config src-tauri/tauri.updater.conf.json

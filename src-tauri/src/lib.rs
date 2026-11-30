@@ -43,6 +43,11 @@ pub fn run() {
                 .ok()
                 .map(|d| d.join("VeresiyePro Yedek"));
 
+            // Otomatik güncelleyici: çalışma anında kaydedilir; imza anahtarı (pubkey) henüz
+            // yapılandırılmamışsa hata yok sayılır ve uygulama yine normal açılır.
+            let _ = app.handle().plugin(tauri_plugin_updater::Builder::new().build());
+            let _ = app.handle().plugin(tauri_plugin_process::init());
+
             let mut conn = open_crash_safe_db(&db_path)
                 .expect("Cokme-guvenli SQLite veritabani acilamadi");
             let (shop_id, _admin_id, device_id) = bootstrap_local_shop(
@@ -176,6 +181,8 @@ pub fn run() {
             commands::create_manual_backup,
             commands::get_backup_status,
             commands::get_extra_backup_dir,
+            commands::get_owner_whatsapp,
+            commands::set_owner_whatsapp,
             commands::restore_from_upload,
             commands::get_backup_summary,
             commands::stage_uploaded_backup,
@@ -215,6 +222,62 @@ mod tests {
             bootstrap_local_shop(&mut conn, "Test Bakkali", "Ahmet Usta", "05551112233")
                 .expect("bootstrap");
         (dir, conn, shop_id, admin_id, device_id)
+    }
+
+    #[test]
+    fn test_last_op_backup_overwrites_and_copies_to_extra_dir() {
+        let (dir, mut conn, shop_id, admin_id, _device_id) = setup_test_env();
+        let backup_dir = dir.path().join("backups");
+        let extra_dir = dir.path().join("drive");
+
+        let first = backup::write_last_op_backup(&conn, &backup_dir, None, Some(&extra_dir))
+            .expect("last op 1");
+        assert!(first.ends_with(backup::LAST_OP_BACKUP_NAME));
+
+        ledger::create_customer(
+            &mut conn,
+            CreateCustomerInput {
+                shop_id: shop_id.clone(),
+                full_name: "Yeni Cari".to_string(),
+                nickname: None,
+                phone: None,
+                address: None,
+                note: None,
+                credit_limit_kurus: 0,
+                due_days: 30,
+                created_by: admin_id.clone(),
+            },
+        )
+        .expect("cust");
+
+        // Second call must overwrite the same file (VACUUM INTO alone would refuse).
+        let second = backup::write_last_op_backup(&conn, &backup_dir, None, Some(&extra_dir))
+            .expect("last op 2");
+        assert_eq!(first, second);
+        let snap = rusqlite::Connection::open(&second).expect("open snapshot");
+        let n: i64 = snap
+            .query_row(
+                "SELECT COUNT(*) FROM customers WHERE full_name = 'Yeni Cari'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count");
+        assert_eq!(n, 1);
+        assert!(!backup_dir.join("veresiye_son_islem_yedek.tmp").exists());
+
+        // Copy to the extra folder runs on a background thread.
+        let copied = extra_dir.join(backup::LAST_OP_BACKUP_NAME);
+        for _ in 0..50 {
+            if copied.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(copied.exists());
+        // The rolling file must never show up as a restorable "history" entry or get pruned.
+        assert!(backup::list_local_backups(&backup_dir).unwrap().is_empty());
+        backup::prune_tiered(&backup_dir).unwrap();
+        assert!(second.exists());
     }
 
     #[test]

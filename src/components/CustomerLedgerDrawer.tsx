@@ -292,7 +292,7 @@ export function CustomerLedgerDrawer({
             />
           </div>
           <p className="mt-1.5 text-xs text-slate-500">
-            Enter: borcu kaydet · F3 / F6: tahsilat · ↑↓: kayıt seç, Delete: iptal et · Boşken Backspace veya Esc: listeye dön
+            Enter: borcu kaydet · + / F2: borç penceresi · - / F3: tahsilat · ↑↓: kayıt seç, Delete: iptal et · Boşken Backspace veya Esc: listeye dön
           </p>
           {quickExceedsLimit && (
             <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400">

@@ -13,6 +13,7 @@ interface ShortcutHandlers {
  * Ctrl+K -> Instant Search
  * F2/F5  -> Quick Debt (Hızlı Borç Ekle; F5 as in Veresiye 5)
  * F3/F6  -> Quick Collection (Hızlı Tahsilat Al; F6 as in Veresiye 5)
+ * "+" / "-" (defterde, tutar kutusu boşken) -> Borç / Tahsilat
  * F4     -> New Customer (Yeni Müşteri)
  * Esc    -> Close modal / blur
  */
@@ -22,6 +23,21 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         handlers.onFocusSearch();
+        return;
+      }
+
+      // Defterde tutar kutusu boşken: "+" = Borç, "-" = Tahsilat (Veresiye 5 alışkanlığı).
+      const tgt = e.target as HTMLElement | null;
+      const inEmptyDrawerAmount =
+        tgt?.dataset?.autofocus === "drawer-amount" && !(tgt as HTMLInputElement).value;
+      if (inEmptyDrawerAmount && e.key === "+") {
+        e.preventDefault();
+        handlers.onQuickDebt();
+        return;
+      }
+      if (inEmptyDrawerAmount && e.key === "-") {
+        e.preventDefault();
+        handlers.onQuickCollection();
         return;
       }
 

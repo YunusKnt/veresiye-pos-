@@ -21,6 +21,28 @@ use crate::models::{
 use crate::reports::{self, PeriodReport};
 use crate::sync::{self, SyncConfigInput, SyncRunResult, SyncStatusInfo};
 
+
+/// Her başarılı yazma işleminden sonra "son işlem" yedeğini yeniler (hata asıl işlemi bozmaz).
+fn snapshot_after_write(state: &AppState, conn: &rusqlite::Connection) {
+    let extra = backup::extra_backup_dir(conn);
+    let _ = backup::write_last_op_backup(
+        conn,
+        &state.backup_dir,
+        state.mirror_dir.as_deref(),
+        extra.as_deref(),
+    );
+}
+
+macro_rules! with_snapshot {
+    ($state:expr, $conn:expr, $call:expr) => {{
+        let res = $call;
+        if res.is_ok() {
+            snapshot_after_write(&$state, &$conn);
+        }
+        res
+    }};
+}
+
 #[tauri::command]
 pub fn get_db_health(state: State<'_, AppState>) -> AppResult<DbHealthStatus> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
@@ -101,7 +123,7 @@ pub fn commit_import_batch(
     input: CommitImportInput,
 ) -> AppResult<CommitImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    migration::commit_import_batch(&mut conn, input)
+    with_snapshot!(state, conn, migration::commit_import_batch(&mut conn, input))
 }
 
 #[tauri::command]
@@ -113,7 +135,11 @@ pub fn rollback_import_batch(
     device_id: String,
 ) -> AppResult<RollbackImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)
+    with_snapshot!(
+        state,
+        conn,
+        migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)
+    )
 }
 
 #[tauri::command]
@@ -179,7 +205,7 @@ pub fn create_customer(
     input: CreateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::create_customer(&mut conn, input)
+    with_snapshot!(state, conn, ledger::create_customer(&mut conn, input))
 }
 
 #[tauri::command]
@@ -188,7 +214,7 @@ pub fn update_customer(
     input: UpdateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::update_customer(&mut conn, input)
+    with_snapshot!(state, conn, ledger::update_customer(&mut conn, input))
 }
 
 #[tauri::command]
@@ -206,7 +232,7 @@ pub fn record_debt(
     input: RecordDebtInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_debt(&mut conn, input)
+    with_snapshot!(state, conn, ledger::record_debt(&mut conn, input))
 }
 
 #[tauri::command]
@@ -215,7 +241,7 @@ pub fn record_collection(
     input: RecordCollectionInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_collection(&mut conn, input)
+    with_snapshot!(state, conn, ledger::record_collection(&mut conn, input))
 }
 
 #[tauri::command]
@@ -224,7 +250,7 @@ pub fn record_opening_balance(
     input: RecordOpeningBalanceInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_opening_balance(&mut conn, input)
+    with_snapshot!(state, conn, ledger::record_opening_balance(&mut conn, input))
 }
 
 #[tauri::command]
@@ -233,13 +259,17 @@ pub fn write_off_small_change(
     input: WriteOffSmallChangeInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::write_off_small_change(
-        &mut conn,
-        &input.shop_id,
-        &input.customer_id,
-        &input.actor_user_id,
-        &input.device_id,
-        input.max_abs_kurus,
+    with_snapshot!(
+        state,
+        conn,
+        ledger::write_off_small_change(
+            &mut conn,
+            &input.shop_id,
+            &input.customer_id,
+            &input.actor_user_id,
+            &input.device_id,
+            input.max_abs_kurus,
+        )
     )
 }
 
@@ -249,7 +279,7 @@ pub fn void_ledger_entry(
     input: VoidEntryInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::void_ledger_entry(&mut conn, input)
+    with_snapshot!(state, conn, ledger::void_ledger_entry(&mut conn, input))
 }
 
 #[tauri::command]
@@ -458,4 +488,28 @@ pub fn stage_uploaded_backup(state: State<'_, AppState>, data_b64: String) -> Ap
     let path = dir.join(format!("secilen_{}.db", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
     std::fs::write(&path, &bytes)?;
     Ok(path.to_string_lossy().to_string())
+}
+
+// ---- WhatsApp özet numarası (işletme sahibinin kendi telefonu) ----
+#[tauri::command]
+pub fn get_owner_whatsapp(state: State<'_, AppState>) -> AppResult<String> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    Ok(conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'owner_whatsapp'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn set_owner_whatsapp(state: State<'_, AppState>, phone: String) -> AppResult<()> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let now = crate::db::now_iso8601();
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('owner_whatsapp', ?1, ?2)",
+        rusqlite::params![phone.trim(), now],
+    )?;
+    Ok(())
 }

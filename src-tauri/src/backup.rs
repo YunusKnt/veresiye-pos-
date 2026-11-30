@@ -54,6 +54,49 @@ pub fn backup_now(
     Ok(snap)
 }
 
+/// Her işlemden sonra güncellenen tek dosyalık "son işlem" yedeği.
+pub const LAST_OP_BACKUP_NAME: &str = "veresiye_son_islem_yedek.db";
+
+/// Her kayıt (borç, tahsilat, yeni cari, iptal, aktarım) sonrası çağrılır: veritabanının tutarlı
+/// bir kopyasını `veresiye_son_islem_yedek.db` olarak yazar (tmp + rename; yarım dosya kalmaz) ve
+/// Belgeler / ek klasör (ör. Google Drive masaüstü) kopyalarını arka planda günceller.
+/// Hata hiçbir zaman asıl işlemi bozmaz; çağıran sonucu yok sayar.
+pub fn write_last_op_backup(
+    conn: &Connection,
+    backup_dir: &Path,
+    mirror_dir: Option<&Path>,
+    extra_dir: Option<&Path>,
+) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(backup_dir)?;
+    let tmp = backup_dir.join("veresiye_son_islem_yedek.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy().to_string()])?;
+    let dest = backup_dir.join(LAST_OP_BACKUP_NAME);
+    std::fs::rename(&tmp, &dest)?;
+
+    let targets: Vec<PathBuf> = mirror_dir
+        .into_iter()
+        .chain(extra_dir)
+        .map(|p| p.to_path_buf())
+        .collect();
+    if !targets.is_empty() {
+        let src = dest.clone();
+        // Ağ/Drive klasörleri yavaş olabilir: arayüzü bekletmemek için ayrı iş parçacığı.
+        std::thread::spawn(move || {
+            for dir in targets {
+                if std::fs::create_dir_all(&dir).is_err() {
+                    continue;
+                }
+                let tmp = dir.join("veresiye_son_islem_yedek.tmp");
+                if std::fs::copy(&src, &tmp).is_ok() {
+                    let _ = std::fs::rename(&tmp, dir.join(LAST_OP_BACKUP_NAME));
+                }
+            }
+        });
+    }
+    Ok(dest)
+}
+
 pub fn extra_backup_dir(conn: &Connection) -> Option<PathBuf> {
     conn.query_row(
         "SELECT value FROM app_meta WHERE key = 'extra_backup_dir'",
