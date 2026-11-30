@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileSpreadsheet, MessageCircle, Printer, RotateCcw, X } from "lucide-react";
 import { api } from "../lib/api";
-import { formatDateTR, formatKurusToTL } from "../lib/format";
+import { formatDateTR, formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
 import { openWhatsAppReminder } from "../lib/whatsapp";
 import { printCustomerStatement } from "../lib/printer";
@@ -56,6 +56,21 @@ export function CustomerLedgerDrawer({
   const [error, setError] = useState<string | null>(null);
   const [submittingVoid, setSubmittingVoid] = useState(false);
 
+  // Keyboard-only quick debt: type amount, Enter saves, Backspace on empty box goes back to the list.
+  const amountRef = useRef<HTMLInputElement | null>(null);
+  const noteRef = useRef<HTMLInputElement | null>(null);
+  const [quickAmount, setQuickAmount] = useState("");
+  const [quickNote, setQuickNote] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickOk, setQuickOk] = useState<string | null>(null);
+
+  const quickKurus = parseTLInputToKurus(quickAmount);
+  const quickExceedsLimit =
+    quickKurus !== null &&
+    quickKurus > 0 &&
+    customer.credit_limit_kurus > 0 &&
+    customer.balance_kurus + quickKurus > customer.credit_limit_kurus;
+
   const loadEntries = async () => {
     setLoading(true);
     setError(null);
@@ -97,6 +112,39 @@ export function CustomerLedgerDrawer({
       setError(String(err));
     } finally {
       setSubmittingVoid(false);
+    }
+  };
+
+  const handleQuickDebt = async () => {
+    if (quickBusy) return;
+    const kurus = parseTLInputToKurus(quickAmount);
+    if (kurus === null || kurus <= 0) {
+      setError("Geçerli bir borç tutarı girin (örnek: 125,50).");
+      return;
+    }
+    setQuickBusy(true);
+    setError(null);
+    setQuickOk(null);
+    try {
+      await api.recordDebt({
+        shop_id: shopId,
+        customer_id: customer.customer_id,
+        amount_kurus: kurus,
+        note: quickNote.trim() || undefined,
+        items: [],
+        created_by: activeUser.id,
+        device_id: deviceId,
+      });
+      setQuickAmount("");
+      setQuickNote("");
+      setQuickOk(`${formatKurusToTL(kurus)} borç kaydedildi.`);
+      await loadEntries();
+      onLedgerChanged();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setQuickBusy(false);
+      window.setTimeout(() => amountRef.current?.focus(), 0);
     }
   };
 
@@ -168,6 +216,66 @@ export function CustomerLedgerDrawer({
               Düzenle
             </button>
           </div>
+        </div>
+
+        <div className="border-b border-slate-200 px-5 py-3 dark:border-slate-800">
+          <div className="flex gap-2">
+            <input
+              ref={amountRef}
+              data-autofocus="drawer-amount"
+              type="text"
+              inputMode="decimal"
+              autoFocus
+              readOnly={quickBusy}
+              value={quickAmount}
+              onChange={(e) => {
+                setQuickAmount(e.target.value);
+                setQuickOk(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleQuickDebt();
+                } else if (e.key === "Backspace" && !quickAmount && !quickNote) {
+                  e.preventDefault();
+                  onClose();
+                }
+              }}
+              placeholder="Borç tutarı yaz, Enter ile kaydet"
+              className="w-44 rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm font-semibold tabular-nums focus:border-rose-500 focus:outline-none dark:border-rose-800 dark:bg-slate-950"
+            />
+            <input
+              ref={noteRef}
+              type="text"
+              readOnly={quickBusy}
+              value={quickNote}
+              onChange={(e) => setQuickNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleQuickDebt();
+                } else if (e.key === "Backspace" && !quickNote) {
+                  e.preventDefault();
+                  amountRef.current?.focus();
+                }
+              }}
+              placeholder="Not (Tab ile gel, isteğe bağlı)"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">
+            Enter: borcu kaydet · F3: tahsilat · Boşken Backspace veya Esc: listeye dön
+          </p>
+          {quickExceedsLimit && (
+            <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
+              Dikkat: bu borçla limit aşılıyor (limit {formatKurusToTL(customer.credit_limit_kurus)}).
+            </p>
+          )}
+          {quickOk && (
+            <p className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              {quickOk}
+            </p>
+          )}
         </div>
 
         {/* Phase 4: WhatsApp, Excel Ekstre & Thermal/A4 Print Bar */}

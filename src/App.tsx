@@ -75,6 +75,9 @@ export function App() {
   const [filter, setFilter] = useState<CustomerFilter>("aktif");
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [drawerCustomerId, setDrawerCustomerId] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [loadedQuery, setLoadedQuery] = useState("");
+  const pendingOpenRef = useRef(false);
 
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +110,7 @@ export function App() {
       setSyncStatus(st);
       setSummary(s);
       setCustomers(list);
+      setLoadedQuery(q);
       setDrafts(d);
       setSessionCtx(ctx);
     },
@@ -143,6 +147,54 @@ export function App() {
     [customers, drawerCustomerId]
   );
 
+  const closeDrawer = useCallback(() => {
+    setDrawerCustomerId(null);
+    setSearchQuery("");
+    setSelectedIndex(0);
+  }, []);
+
+  // Keep the highlighted row valid whenever the result list changes.
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [searchQuery, filter]);
+
+  // Enter pressed before the debounced search finished: open once the matching list arrived.
+  useEffect(() => {
+    if (!pendingOpenRef.current || loadedQuery !== searchQuery) return;
+    pendingOpenRef.current = false;
+    const first = customers[0];
+    if (first) setDrawerCustomerId(first.customer_id);
+  }, [customers, loadedQuery, searchQuery]);
+
+  // Keyboard-only flow: the search box (or the drawer's amount box) always has focus.
+  useEffect(() => {
+    if (!authSession || modal.kind !== "none") return;
+    const id = window.setTimeout(() => {
+      const target = drawerCustomerId
+        ? document.querySelector<HTMLInputElement>('[data-autofocus="drawer-amount"]')
+        : searchInputRef.current;
+      target?.focus();
+    }, 50);
+    return () => window.clearTimeout(id);
+  }, [authSession, modal.kind, drawerCustomerId]);
+
+  // Typing anywhere on the list screen goes straight into the search box.
+  useEffect(() => {
+    if (!authSession) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (modal.kind !== "none" || drawerCustomerId) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+      const el = document.activeElement as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) {
+        return;
+      }
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [authSession, modal.kind, drawerCustomerId]);
+
   const shortcutHandlers = useMemo(
     () => ({
       onFocusSearch: () => {
@@ -173,11 +225,11 @@ export function App() {
         if (modal.kind !== "none") {
           setModal({ kind: "none" });
         } else if (drawerCustomerId) {
-          setDrawerCustomerId(null);
+          closeDrawer();
         }
       },
     }),
-    [authSession, customers, drawerCustomerId, modal.kind]
+    [authSession, customers, drawerCustomerId, modal.kind, closeDrawer]
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -423,8 +475,27 @@ export function App() {
               <input
                 ref={searchInputRef}
                 type="text"
+                autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSelectedIndex((i) => Math.min(i + 1, Math.max(customers.length - 1, 0)));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSelectedIndex((i) => Math.max(i - 1, 0));
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (!searchQuery.trim()) return;
+                    if (loadedQuery !== searchQuery) {
+                      pendingOpenRef.current = true;
+                      return;
+                    }
+                    const target = customers[selectedIndex] ?? customers[0];
+                    if (target) setDrawerCustomerId(target.customer_id);
+                  }
+                }}
                 placeholder="Ad, lakap (örn: Köşedeki Ahmet), telefon veya adres ara... [Ctrl+K]"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-10 pr-4 text-sm focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
               />
@@ -508,10 +579,14 @@ export function App() {
                     </td>
                   </tr>
                 ) : (
-                  customers.map((c) => (
+                  customers.map((c, idx) => (
                     <tr
                       key={c.customer_id}
-                      className="transition hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      className={`transition hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
+                        searchQuery.trim() && idx === selectedIndex
+                          ? "bg-blue-50 dark:bg-blue-950/40"
+                          : ""
+                      }`}
                     >
                       <td className="py-3 pr-3">
                         <button
@@ -693,7 +768,7 @@ export function App() {
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
           customer={drawerCustomer}
-          onClose={() => setDrawerCustomerId(null)}
+          onClose={closeDrawer}
           onEditCustomer={(cust) => setModal({ kind: "customer", editing: cust })}
           onQuickDebt={(cid) => setModal({ kind: "debt", customerId: cid })}
           onQuickCollection={(cid) => setModal({ kind: "collection", customerId: cid })}
