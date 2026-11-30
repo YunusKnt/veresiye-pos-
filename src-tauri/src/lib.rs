@@ -177,6 +177,8 @@ pub fn run() {
             commands::get_backup_status,
             commands::get_extra_backup_dir,
             commands::restore_from_upload,
+            commands::get_backup_summary,
+            commands::stage_uploaded_backup,
             commands::gdrive_status,
             commands::gdrive_start_auth,
             commands::gdrive_finish_auth,

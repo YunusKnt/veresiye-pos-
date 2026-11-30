@@ -196,3 +196,11 @@ export interface DriveBackup {
   name: string;
   size_bytes: number;
 }
+
+export interface BackupSummary {
+  customer_count: number;
+  debtor_count: number;
+  total_receivable_kurus: number;
+  entry_count: number;
+  last_entry_at: string | null;
+}

@@ -3,6 +3,7 @@ import type {
   AuthSessionView,
   BackupStatus,
   BackupFileInfo,
+  BackupSummary,
   GDriveStatus,
   DriveBackup,
   CommitImportResult,
@@ -211,6 +212,8 @@ export const api = {
     invoke<string>("gdrive_download_backup", { fileId, name }),
   restoreFromUpload: (dataB64: string, actorUserId: string) =>
     invoke<string>("restore_from_upload", { dataB64, actorUserId }),
+  getBackupSummary: (path: string) => invoke<BackupSummary>("get_backup_summary", { path }),
+  stageUploadedBackup: (dataB64: string) => invoke<string>("stage_uploaded_backup", { dataB64 }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),

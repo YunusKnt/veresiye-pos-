@@ -372,3 +372,43 @@ mod tiered_tests {
         assert!(!ancient.exists());
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupSummary {
+    pub customer_count: i64,
+    pub debtor_count: i64,
+    pub total_receivable_kurus: i64,
+    pub entry_count: i64,
+    pub last_entry_at: Option<String>,
+}
+
+/// Yedek dosyasının özetini (müşteri sayısı, toplam alacak, son kayıt) salt okunur açarak çıkarır.
+pub fn summarize_backup(path: &Path) -> AppResult<BackupSummary> {
+    if !path.exists() {
+        return Err(AppError::NotFound("Yedek dosyasi bulunamadi".to_string()));
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let (customer_count, debtor_count, total): (i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*),
+                COALESCE(SUM(CASE WHEN balance_kurus > 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN balance_kurus > 0 THEN balance_kurus ELSE 0 END), 0)
+         FROM v_customer_balances",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (entry_count, last_entry_at): (i64, Option<String>) = conn.query_row(
+        "SELECT COUNT(*), MAX(created_at) FROM ledger_entries",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(BackupSummary {
+        customer_count,
+        debtor_count,
+        total_receivable_kurus: total,
+        entry_count,
+        last_entry_at,
+    })
+}

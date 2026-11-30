@@ -2,12 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { DatabaseBackup, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-shell";
 import { api } from "../lib/api";
-import type { BackupFileInfo, DriveBackup, GDriveStatus, UserSummary } from "../types/domain";
+import { formatDateTR, formatKurusToTL } from "../lib/format";
+import type {
+  BackupFileInfo,
+  BackupSummary,
+  DriveBackup,
+  GDriveStatus,
+  UserSummary,
+} from "../types/domain";
 
 type Tab = "local" | "drive" | "file";
 
 interface Pending {
   label: string;
+  summary: BackupSummary | null;
   run: () => Promise<void>;
 }
 
@@ -106,8 +114,25 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
     setError(null);
   };
 
-  const askRestore = () => {
-    if (!isAdmin) return;
+  const prepare = async (label: string, path: string) => {
+    let summary: BackupSummary | null = null;
+    try {
+      summary = await api.getBackupSummary(path);
+    } catch (e) {
+      setError(`Yedek okunamadı: ${String(e)}`);
+      return;
+    }
+    setPending({
+      label,
+      summary,
+      run: async () => {
+        await api.restoreFromBackup(path, activeUser.id);
+      },
+    });
+  };
+
+  const askRestore = async () => {
+    if (!isAdmin || busy) return;
     if (tab === "file") {
       fileRef.current?.click();
       return;
@@ -115,21 +140,20 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
     const r = rows[selected];
     if (!r) return;
     const label = `${stampLabel(r.name)} tarihli yedek`;
+    setError(null);
     if (tab === "local") {
-      setPending({
-        label,
-        run: async () => {
-          await api.restoreFromBackup(r.key, activeUser.id);
-        },
-      });
+      await prepare(label, r.key);
     } else {
-      setPending({
-        label: `${label} (Google Drive'dan indirilecek)`,
-        run: async () => {
-          const path = await api.gdriveDownloadBackup(r.key, r.name);
-          await api.restoreFromBackup(path, activeUser.id);
-        },
-      });
+      setBusy(true);
+      setDirMsg("Yedek Drive'dan indiriliyor...");
+      try {
+        const path = await api.gdriveDownloadBackup(r.key, r.name);
+        setDirMsg(null);
+        await prepare(`${label} (Google Drive)`, path);
+      } catch (e) {
+        setError(String(e));
+      }
+      setBusy(false);
     }
   };
 
@@ -137,12 +161,8 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
     if (!file) return;
     try {
       const b64 = await readAsBase64(file);
-      setPending({
-        label: `"${file.name}" dosyası`,
-        run: async () => {
-          await api.restoreFromUpload(b64, activeUser.id);
-        },
-      });
+      const path = await api.stageUploadedBackup(b64);
+      await prepare(`"${file.name}" dosyası`, path);
     } catch (e) {
       setError(String(e));
     }
@@ -227,7 +247,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (pending) void doRestore();
-      else askRestore();
+      else void askRestore();
     }
   };
 
@@ -260,6 +280,35 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
               <strong>{pending.label}</strong> geri yüklenecek. Şu anki tüm kayıtlar bu yedekteki
               hale döner (öncesinde otomatik güvenlik yedeği alınır). Emin misin?
             </p>
+            {pending.summary && (
+              <div className="rounded-lg border bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800">
+                <div className="mb-1 text-xs font-semibold text-slate-500">
+                  Bu yedekte bulunanlar
+                </div>
+                <div className="flex justify-between">
+                  <span>Toplam alacak</span>
+                  <strong>{formatKurusToTL(pending.summary.total_receivable_kurus)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Müşteri / borçlu</span>
+                  <strong>
+                    {pending.summary.customer_count} / {pending.summary.debtor_count}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Hareket sayısı</span>
+                  <strong>{pending.summary.entry_count}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Son hareket</span>
+                  <strong>
+                    {pending.summary.last_entry_at
+                      ? formatDateTR(pending.summary.last_entry_at)
+                      : "-"}
+                  </strong>
+                </div>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -335,7 +384,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
                       onClick={() => setSelected(i)}
                       onDoubleClick={() => {
                         setSelected(i);
-                        askRestore();
+                        void askRestore();
                       }}
                       className={`flex w-full justify-between rounded-lg px-3 py-2 text-left text-sm ${
                         i === selected ? "bg-blue-50 ring-1 ring-blue-400 dark:bg-slate-800" : ""

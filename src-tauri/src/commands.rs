@@ -435,3 +435,27 @@ pub fn restore_from_upload(
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     backup::restore_from_backup(&mut conn, &state.backup_dir, &path, &actor_user_id)
 }
+
+#[tauri::command]
+pub fn get_backup_summary(path: String) -> AppResult<backup::BackupSummary> {
+    backup::summarize_backup(&PathBuf::from(path))
+}
+
+/// Seçilen dosyayı (base64) doğrular ve geçici yedek klasörüne yazar; yolunu döndürür.
+#[tauri::command]
+pub fn stage_uploaded_backup(state: State<'_, AppState>, data_b64: String) -> AppResult<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let bytes = STANDARD
+        .decode(data_b64.trim())
+        .map_err(|e| AppError::Validation(format!("Dosya okunamadi: {}", e)))?;
+    if bytes.len() < 100 || &bytes[..15] != b"SQLite format 3" {
+        return Err(AppError::Validation(
+            "Bu dosya bir VeresiyePro yedegi (SQLite) degil".to_string(),
+        ));
+    }
+    let dir = state.backup_dir.join("drive_indirilen");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("secilen_{}.db", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
+    std::fs::write(&path, &bytes)?;
+    Ok(path.to_string_lossy().to_string())
+}
