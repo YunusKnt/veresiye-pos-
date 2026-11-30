@@ -172,7 +172,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
                     }
                     if (e.key === "Backspace" || e.key === "Escape") e.stopPropagation();
                   }}
-                  placeholder="Örn: G:\\Drive'ım\\VeresiyePro Yedek"
+                  placeholder="Örn: G:\Drive'ım\VeresiyePro Yedek"
                   className="flex-1 rounded-lg border px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
                 <button
