@@ -36,6 +36,12 @@ export interface AuthSessionView {
   expires_at: string;
 }
 
+export interface BackupFileInfo {
+  filename: string;
+  path: string;
+  size_bytes: number;
+}
+
 export interface BackupStatus {
   last_backup_at: string | null;
   backup_dir: string;

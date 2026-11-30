@@ -298,7 +298,16 @@ pub fn get_backup_status(state: State<'_, AppState>) -> AppResult<backup::Backup
 
 #[tauri::command]
 pub fn list_local_backups(state: State<'_, AppState>) -> AppResult<Vec<BackupFileInfo>> {
-    backup::list_local_backups(&state.backup_dir)
+    let mut all = backup::list_local_backups(&state.backup_dir)?;
+    if let Some(m) = state.mirror_dir.as_deref() {
+        for b in backup::list_local_backups(m).unwrap_or_default() {
+            if !all.iter().any(|x| x.filename == b.filename) {
+                all.push(b);
+            }
+        }
+    }
+    all.sort_by(|a, b| b.filename.cmp(&a.filename));
+    Ok(all)
 }
 
 #[tauri::command]

@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from "react";
+import { DatabaseBackup, X } from "lucide-react";
+import { api } from "../lib/api";
+import type { BackupFileInfo, UserSummary } from "../types/domain";
+
+interface RestoreModalProps {
+  activeUser: UserSummary;
+  onClose: () => void;
+}
+
+function parseStamp(filename: string): string {
+  const m = filename.match(/(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})?/);
+  if (!m) return filename;
+  return `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}`;
+}
+
+export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
+  const [files, setFiles] = useState<BackupFileInfo[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const isAdmin = activeUser.role === "admin";
+
+  useEffect(() => {
+    api
+      .listLocalBackups()
+      .then(setFiles)
+      .catch((e) => setError(String(e)));
+    rootRef.current?.focus();
+  }, []);
+
+  const doRestore = async () => {
+    const f = files[selected];
+    if (!f) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.restoreFromBackup(f.path, activeUser.id);
+      window.location.reload();
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+      setConfirming(false);
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (busy) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (confirming) setConfirming(false);
+      else onClose();
+    } else if (!confirming && e.key === "ArrowDown") {
+      e.preventDefault();
+      setSelected((i) => Math.min(files.length - 1, i + 1));
+    } else if (!confirming && e.key === "ArrowUp") {
+      e.preventDefault();
+      setSelected((i) => Math.max(0, i - 1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (!isAdmin || files.length === 0) return;
+      if (confirming) void doRestore();
+      else setConfirming(true);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div
+        ref={rootRef}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl outline-none dark:bg-slate-900"
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-bold">
+            <DatabaseBackup className="h-4 w-4 text-blue-600" /> Yedekten Geri Yükle
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Kapat">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {!isAdmin && (
+          <p className="mb-2 rounded bg-amber-50 p-2 text-xs text-amber-800">
+            Geri yükleme yalnızca İşletme Sahibi (Admin) içindir.
+          </p>
+        )}
+
+        {confirming ? (
+          <div className="space-y-3">
+            <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+              <strong>{parseStamp(files[selected]?.filename ?? "")}</strong> tarihli yedek geri
+              yüklenecek. Şu anki tüm kayıtlar bu yedekteki hale döner (öncesinde otomatik güvenlik
+              yedeği alınır). Emin misin?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                className="rounded-lg border px-3 py-1.5 text-sm"
+              >
+                Vazgeç (Esc)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void doRestore()}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white"
+              >
+                {busy ? "Yükleniyor..." : "Evet, geri yükle (Enter)"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <ul className="max-h-72 space-y-1 overflow-auto">
+              {files.length === 0 && (
+                <li className="p-3 text-sm text-slate-500">Yedek bulunamadı.</li>
+              )}
+              {files.map((f, i) => (
+                <li key={f.path}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(i)}
+                    onDoubleClick={() => isAdmin && setConfirming(true)}
+                    className={`flex w-full justify-between rounded-lg px-3 py-2 text-left text-sm ${
+                      i === selected ? "bg-blue-50 ring-1 ring-blue-400 dark:bg-slate-800" : ""
+                    }`}
+                  >
+                    <span className="font-medium">{parseStamp(f.filename)}</span>
+                    <span className="text-xs text-slate-500">
+                      {(f.size_bytes / 1024).toFixed(0)} KB
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-slate-500">
+              ↑↓: yedek seç · Enter: geri yükle · Esc: kapat
+            </p>
+          </>
+        )}
+        {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      </div>
+    </div>
+  );
+}

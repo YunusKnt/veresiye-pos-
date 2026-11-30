@@ -28,6 +28,7 @@ import { LoginScreen } from "./components/LoginScreen";
 import { SyncSettingsModal } from "./components/SyncSettingsModal";
 import { ImportWizardModal } from "./components/ImportWizardModal";
 import { ReportsModal } from "./components/ReportsModal";
+import { RestoreModal } from "./components/RestoreModal";
 import type {
   AuthSessionView,
   BackupStatus,
@@ -46,7 +47,8 @@ type ActiveModal =
   | { kind: "customer"; editing: CustomerBalance | null; draft?: CustomerDraftPayload | null }
   | { kind: "sync_settings" }
   | { kind: "import_wizard" }
-  | { kind: "reports" };
+  | { kind: "reports" }
+  | { kind: "restore" };
 
 const FILTER_TABS: Array<{ id: CustomerFilter; label: string }> = [
   { id: "aktif", label: "Aktif Cariler" },
@@ -390,6 +392,15 @@ export function App() {
               <DatabaseBackup className="h-3.5 w-3.5 text-blue-600" />
               Yedek Al
             </button>
+            {activeUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "restore" })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                Geri Yükle
+              </button>
+            )}
             <span
               className="hidden text-xs text-slate-500 lg:inline"
               title={
@@ -709,6 +720,9 @@ export function App() {
       </main>
 
       {/* Modals & Drawer */}
+      {modal.kind === "restore" && (
+        <RestoreModal activeUser={activeUser} onClose={() => setModal({ kind: "none" })} />
+      )}
       {modal.kind === "customer" && (
         <CustomerModal
           shopId={sessionCtx.shop_id}
