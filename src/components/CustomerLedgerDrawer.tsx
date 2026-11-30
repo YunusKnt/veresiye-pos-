@@ -362,6 +362,20 @@ export function CustomerLedgerDrawer({
                 autoFocus
                 value={voidReason}
                 onChange={(e) => setVoidReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleConfirmVoid();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setVoidTargetId(null);
+                    setVoidReason("");
+                  } else if (e.key === "Backspace") {
+                    e.stopPropagation();
+                  }
+                }}
                 placeholder="Örn: Yanlış müşteriye yazıldı"
                 className="flex-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs dark:border-amber-700 dark:bg-slate-950"
               />

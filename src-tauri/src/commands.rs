@@ -408,3 +408,30 @@ pub async fn gdrive_download_backup(
     let p = crate::gdrive::download_backup(&state.conn, &file_id, &name, &dir).await?;
     Ok(p.to_string_lossy().to_string())
 }
+
+/// Kullanıcının seçtiği yedek dosyasından (base64) geri yükler.
+#[tauri::command]
+pub fn restore_from_upload(
+    state: State<'_, AppState>,
+    data_b64: String,
+    actor_user_id: String,
+) -> AppResult<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let bytes = STANDARD
+        .decode(data_b64.trim())
+        .map_err(|e| AppError::Validation(format!("Dosya okunamadi: {}", e)))?;
+    if bytes.len() < 100 || &bytes[..15] != b"SQLite format 3" {
+        return Err(AppError::Validation(
+            "Bu dosya bir VeresiyePro yedegi (SQLite) degil".to_string(),
+        ));
+    }
+    let dir = state.backup_dir.join("drive_indirilen");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!(
+        "secilen_{}.db",
+        chrono::Utc::now().format("%Y%m%d_%H%M%S")
+    ));
+    std::fs::write(&path, &bytes)?;
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::restore_from_backup(&mut conn, &state.backup_dir, &path, &actor_user_id)
+}

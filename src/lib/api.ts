@@ -209,6 +209,8 @@ export const api = {
   gdriveListBackups: () => invoke<DriveBackup[]>("gdrive_list_backups"),
   gdriveDownloadBackup: (fileId: string, name: string) =>
     invoke<string>("gdrive_download_backup", { fileId, name }),
+  restoreFromUpload: (dataB64: string, actorUserId: string) =>
+    invoke<string>("restore_from_upload", { dataB64, actorUserId }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
