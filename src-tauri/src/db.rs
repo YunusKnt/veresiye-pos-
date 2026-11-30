@@ -15,6 +15,7 @@ pub struct AppState {
     pub conn: Mutex<Connection>,
     pub db_path: PathBuf,
     pub backup_dir: PathBuf,
+    pub mirror_dir: Option<PathBuf>,
     pub device_id: String,
 }
 

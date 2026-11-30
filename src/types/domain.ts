@@ -36,6 +36,13 @@ export interface AuthSessionView {
   expires_at: string;
 }
 
+export interface BackupStatus {
+  last_backup_at: string | null;
+  backup_dir: string;
+  mirror_dir: string | null;
+  backup_count: number;
+}
+
 export interface SyncStatusInfo {
   status: SyncStateKind;
   pending_count: number;

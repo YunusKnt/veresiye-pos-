@@ -286,8 +286,14 @@ pub fn discard_draft(state: State<'_, AppState>, draft_key: String) -> AppResult
 #[tauri::command]
 pub fn create_manual_backup(state: State<'_, AppState>) -> AppResult<String> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    let path = backup::create_local_snapshot(&conn, &state.backup_dir)?;
+    let path = backup::backup_now(&conn, &state.backup_dir, state.mirror_dir.as_deref())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn get_backup_status(state: State<'_, AppState>) -> AppResult<backup::BackupStatus> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::backup_status(&conn, &state.backup_dir, state.mirror_dir.as_deref())
 }
 
 #[tauri::command]

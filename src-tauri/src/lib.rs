@@ -35,6 +35,12 @@ pub fn run() {
                 .expect("App data dizini alinamadi");
             let db_path = data_dir.join("veresiye.db");
             let backup_dir = data_dir.join("backups");
+            // Second, user-visible copy (Belgeler\VeresiyePro Yedek) so backups survive an AppData wipe.
+            let mirror_dir = app
+                .path()
+                .document_dir()
+                .ok()
+                .map(|d| d.join("VeresiyePro Yedek"));
 
             let mut conn = open_crash_safe_db(&db_path)
                 .expect("Cokme-guvenli SQLite veritabani acilamadi");
@@ -46,13 +52,14 @@ pub fn run() {
             )
             .expect("Varsayilan isletme olusturulamadi");
 
-            // Ensure today's automatic rolling local snapshot exists on startup
-            let _ = backup::ensure_daily_backup(&conn, &backup_dir);
+            // Take a snapshot on startup when the last one is older than 30 minutes.
+            let _ = backup::ensure_periodic_backup(&conn, &backup_dir, mirror_dir.as_deref(), 1800);
 
             app.manage(AppState {
                 conn: Mutex::new(conn),
                 db_path,
                 backup_dir,
+                mirror_dir,
                 device_id,
             });
 
@@ -102,13 +109,18 @@ pub fn run() {
                 let _ = tauri::async_runtime::block_on(sync::run_sync_cycle(&state.conn, &shop_id));
             });
 
-            // Background daily auto-backup scheduler (checks hourly)
+            // Automatic backups: checked every 5 minutes, a snapshot is taken at least every 30 minutes.
             let backup_handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(3600));
+                std::thread::sleep(std::time::Duration::from_secs(300));
                 let state = backup_handle.state::<AppState>();
                 if let Ok(conn) = state.conn.lock() {
-                    let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
+                    let _ = backup::ensure_periodic_backup(
+                        &conn,
+                        &state.backup_dir,
+                        state.mirror_dir.as_deref(),
+                        1800,
+                    );
                 };
             });
 
@@ -145,6 +157,7 @@ pub fn run() {
             commands::list_recoverable_drafts,
             commands::discard_draft,
             commands::create_manual_backup,
+            commands::get_backup_status,
             commands::list_local_backups,
             commands::restore_from_backup,
         ])

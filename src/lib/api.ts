@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AuthSessionView,
+  BackupStatus,
   CommitImportResult,
   CustomerBalance,
   CustomerFilter,
@@ -194,4 +195,5 @@ export const api = {
   listRecoverableDrafts: () => invoke<DraftRecord[]>("list_recoverable_drafts"),
   discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
   createManualBackup: () => invoke<string>("create_manual_backup"),
+  getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
 };

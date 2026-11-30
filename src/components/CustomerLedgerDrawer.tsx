@@ -63,6 +63,7 @@ export function CustomerLedgerDrawer({
   const [quickNote, setQuickNote] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickOk, setQuickOk] = useState<string | null>(null);
+  const [selectedEntryIdx, setSelectedEntryIdx] = useState(0);
 
   const quickKurus = parseTLInputToKurus(quickAmount);
   const quickExceedsLimit =
@@ -157,7 +158,17 @@ export function CustomerLedgerDrawer({
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/50">
-      <aside className="flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <aside
+        onKeyDown={(e) => {
+          const t = e.target as HTMLElement;
+          const isText = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+          if (e.key === "Backspace" && !isText) {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        className="flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
         <div className="flex items-start justify-between border-b border-slate-200 p-5 dark:border-slate-800">
           <div>
             <h2 className="text-xl font-bold">{customer.full_name}</h2>
@@ -239,6 +250,23 @@ export function CustomerLedgerDrawer({
                 } else if (e.key === "Backspace" && !quickAmount && !quickNote) {
                   e.preventDefault();
                   onClose();
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSelectedEntryIdx((i) => Math.min(i + 1, Math.max(entries.length - 1, 0)));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSelectedEntryIdx((i) => Math.max(i - 1, 0));
+                } else if (e.key === "Delete" && !quickAmount && !quickNote) {
+                  const target = entries[selectedEntryIdx];
+                  if (
+                    target &&
+                    target.entry_type !== "iptal" &&
+                    !target.is_voided &&
+                    activeUser.role === "admin"
+                  ) {
+                    e.preventDefault();
+                    setVoidTargetId(target.id);
+                  }
                 }
               }}
               placeholder="Borç tutarı yaz, Enter ile kaydet"
@@ -264,7 +292,7 @@ export function CustomerLedgerDrawer({
             />
           </div>
           <p className="mt-1.5 text-xs text-slate-500">
-            Enter: borcu kaydet · F3: tahsilat · Boşken Backspace veya Esc: listeye dön
+            Enter: borcu kaydet · F3 / F6: tahsilat · ↑↓: kayıt seç, Delete: iptal et · Boşken Backspace veya Esc: listeye dön
           </p>
           {quickExceedsLimit && (
             <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -366,7 +394,7 @@ export function CustomerLedgerDrawer({
             <p className="text-sm text-slate-500">Henüz borç veya tahsilat kaydı yok.</p>
           ) : (
             <ul className="space-y-2.5">
-              {entries.map((entry) => {
+              {entries.map((entry, entryIdx) => {
                 const badge = ENTRY_LABELS[entry.entry_type] ?? {
                   label: entry.entry_type,
                   color: "bg-slate-100 text-slate-700",
@@ -380,6 +408,8 @@ export function CustomerLedgerDrawer({
                   <li
                     key={entry.id}
                     className={`rounded-xl border p-3.5 ${
+                      entryIdx === selectedEntryIdx ? "ring-2 ring-blue-400 " : ""
+                    }${
                       entry.is_voided
                         ? "border-slate-200 bg-slate-50 opacity-60 dark:border-slate-800 dark:bg-slate-950/40"
                         : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/70"

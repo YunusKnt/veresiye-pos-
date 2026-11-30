@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{NaiveDateTime, Utc};
 use rusqlite::{backup::Backup, params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -27,8 +27,152 @@ pub fn create_local_snapshot(conn: &Connection, backup_dir: &Path) -> AppResult<
     let dest_str = dest.to_string_lossy().to_string();
 
     conn.execute("VACUUM INTO ?1", params![dest_str])?;
-    prune_old_snapshots(backup_dir, DEFAULT_RETENTION_DAYS)?;
+    prune_tiered(backup_dir)?;
+    // Remember when the last snapshot was taken (shown in the UI, drives the periodic scheduler).
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('last_backup_at', ?1, ?2)",
+        params![now_iso8601(), now_iso8601()],
+    );
     Ok(dest)
+}
+
+/// Snapshot + second copy in a user-visible folder (e.g. Documents). A failing mirror never
+/// fails the primary backup.
+pub fn backup_now(
+    conn: &Connection,
+    backup_dir: &Path,
+    mirror_dir: Option<&Path>,
+) -> AppResult<PathBuf> {
+    let snap = create_local_snapshot(conn, backup_dir)?;
+    if let Some(mirror) = mirror_dir {
+        let _ = mirror_snapshot(&snap, mirror);
+    }
+    Ok(snap)
+}
+
+fn mirror_snapshot(src: &Path, mirror_dir: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(mirror_dir)?;
+    if let Some(name) = src.file_name() {
+        std::fs::copy(src, mirror_dir.join(name))?;
+    }
+    prune_tiered(mirror_dir)?;
+    Ok(())
+}
+
+/// Takes a backup when the last one is older than `min_interval_secs` (or none exists).
+/// Called at startup and from the background scheduler.
+pub fn ensure_periodic_backup(
+    conn: &Connection,
+    backup_dir: &Path,
+    mirror_dir: Option<&Path>,
+    min_interval_secs: i64,
+) -> AppResult<Option<PathBuf>> {
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'last_backup_at'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(ts) = last {
+        if let Ok(prev) = chrono::DateTime::parse_from_rfc3339(&ts) {
+            let age = Utc::now().signed_duration_since(prev.with_timezone(&Utc));
+            if age.num_seconds() < min_interval_secs {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(backup_now(conn, backup_dir, mirror_dir)?))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupStatus {
+    pub last_backup_at: Option<String>,
+    pub backup_dir: String,
+    pub mirror_dir: Option<String>,
+    pub backup_count: usize,
+}
+
+pub fn backup_status(
+    conn: &Connection,
+    backup_dir: &Path,
+    mirror_dir: Option<&Path>,
+) -> AppResult<BackupStatus> {
+    let last_backup_at: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'last_backup_at'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(BackupStatus {
+        last_backup_at,
+        backup_dir: backup_dir.to_string_lossy().to_string(),
+        mirror_dir: mirror_dir.map(|p| p.to_string_lossy().to_string()),
+        backup_count: list_local_backups(backup_dir)?.len(),
+    })
+}
+
+fn backup_stamp(name: &str) -> Option<NaiveDateTime> {
+    let rest = name.strip_prefix("veresiye_backup_")?;
+    if rest.len() < 15 {
+        return None;
+    }
+    NaiveDateTime::parse_from_str(&rest[..15], "%Y%m%d_%H%M%S").ok()
+}
+
+/// Retention: keep every snapshot from the last 24 hours (max 96), plus the newest snapshot of
+/// each earlier day for the last `DEFAULT_RETENTION_DAYS` days. Everything else is removed.
+pub fn prune_tiered(backup_dir: &Path) -> AppResult<usize> {
+    if !backup_dir.exists() {
+        return Ok(0);
+    }
+    let now = Utc::now().naive_utc();
+    let mut files: Vec<(PathBuf, NaiveDateTime)> = Vec::new();
+    for entry in std::fs::read_dir(backup_dir)? {
+        let path = entry?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".db") {
+            continue;
+        }
+        if let Some(stamp) = backup_stamp(name) {
+            files.push((path.clone(), stamp));
+        }
+    }
+    // newest first
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let mut removed = 0usize;
+    let mut recent_kept = 0usize;
+    let mut seen_days: Vec<chrono::NaiveDate> = Vec::new();
+    for (path, stamp) in files {
+        let age_hours = now.signed_duration_since(stamp).num_hours();
+        let keep = if age_hours < 24 && recent_kept < 96 {
+            recent_kept += 1;
+            true
+        } else {
+            let day = stamp.date();
+            if age_hours < 24 * DEFAULT_RETENTION_DAYS as i64
+                && !seen_days.contains(&day)
+                && seen_days.len() < DEFAULT_RETENTION_DAYS
+            {
+                seen_days.push(day);
+                true
+            } else {
+                false
+            }
+        };
+        if !keep {
+            std::fs::remove_file(path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 /// Runs at most once per calendar day (UTC) and keeps rolling last 30 snapshots.
@@ -158,4 +302,39 @@ pub fn prune_old_snapshots(backup_dir: &Path, max_files: usize) -> AppResult<usi
     }
 
     Ok(removed)
+}
+
+
+#[cfg(test)]
+mod tiered_tests {
+    use super::*;
+    use chrono::Duration as ChronoDuration;
+
+    fn touch(dir: &Path, when: NaiveDateTime, ms: u32) -> PathBuf {
+        let name = format!("veresiye_backup_{}_{:03}.db", when.format("%Y%m%d_%H%M%S"), ms);
+        let p = dir.join(name);
+        std::fs::write(&p, b"x").unwrap();
+        p
+    }
+
+    #[test]
+    fn keeps_recent_and_one_per_older_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let now = Utc::now().naive_utc();
+
+        let recent_a = touch(d, now - ChronoDuration::hours(1), 1);
+        let recent_b = touch(d, now - ChronoDuration::hours(5), 2);
+        let two_days_new = touch(d, now - ChronoDuration::hours(50), 3);
+        let two_days_old = touch(d, now - ChronoDuration::hours(50) - ChronoDuration::minutes(1), 4);
+        let ancient = touch(d, now - ChronoDuration::days(45), 5);
+
+        prune_tiered(d).unwrap();
+
+        assert!(recent_a.exists());
+        assert!(recent_b.exists());
+        assert!(two_days_new.exists());
+        assert!(!two_days_old.exists());
+        assert!(!ancient.exists());
+    }
 }

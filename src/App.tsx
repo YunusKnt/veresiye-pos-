@@ -30,6 +30,7 @@ import { ImportWizardModal } from "./components/ImportWizardModal";
 import { ReportsModal } from "./components/ReportsModal";
 import type {
   AuthSessionView,
+  BackupStatus,
   CustomerBalance,
   CustomerFilter,
   DashboardSummary,
@@ -69,6 +70,9 @@ export function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [customers, setCustomers] = useState<CustomerBalance[]>([]);
+  // Full active list for the customer pickers (independent of the search box / filter tabs).
+  const [pickerCustomers, setPickerCustomers] = useState<CustomerBalance[]>([]);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
   const [drafts, setDrafts] = useState<DraftRecord[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -100,13 +104,20 @@ export function App() {
 
   const refreshData = useCallback(
     async (shopId: string, q: string, activeFilter: CustomerFilter) => {
-      const [st, s, list, d, ctx] = await Promise.all([
+      const [st, s, list, d, ctx, bk] = await Promise.all([
         api.getSyncStatus(shopId),
         api.getDashboardSummary(shopId),
         api.listCustomersWithBalances(shopId, q, activeFilter),
         api.listRecoverableDrafts(),
         api.getSessionContext(),
+        api.getBackupStatus().catch(() => null),
       ]);
+      const everyone =
+        q === "" && activeFilter === "aktif"
+          ? list
+          : await api.listCustomersWithBalances(shopId, "", "aktif");
+      setPickerCustomers(everyone);
+      setBackupStatus(bk);
       setSyncStatus(st);
       setSummary(s);
       setCustomers(list);
@@ -204,17 +215,17 @@ export function App() {
       },
       onQuickDebt: () => {
         if (!authSession) return;
-        if (customers.length === 0) {
+        if (pickerCustomers.length === 0) {
           setModal({ kind: "customer", editing: null });
           return;
         }
-        setModal({ kind: "debt", customerId: drawerCustomerId ?? customers[0]?.customer_id });
+        setModal({ kind: "debt", customerId: drawerCustomerId ?? undefined });
       },
       onQuickCollection: () => {
-        if (!authSession || customers.length === 0) return;
+        if (!authSession || pickerCustomers.length === 0) return;
         setModal({
           kind: "collection",
-          customerId: drawerCustomerId ?? customers[0]?.customer_id,
+          customerId: drawerCustomerId ?? undefined,
         });
       },
       onNewCustomer: () => {
@@ -229,7 +240,7 @@ export function App() {
         }
       },
     }),
-    [authSession, customers, drawerCustomerId, modal.kind, closeDrawer]
+    [authSession, pickerCustomers, drawerCustomerId, modal.kind, closeDrawer]
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -258,6 +269,7 @@ export function App() {
     try {
       const path = await api.createManualBackup();
       showToast(`Yedek oluşturuldu: ${path.split(/[\\/]/).pop()}`);
+      if (sessionCtx) await refreshData(sessionCtx.shop_id, searchQuery, filter);
     } catch (err) {
       setError(String(err));
     }
@@ -378,6 +390,21 @@ export function App() {
               <DatabaseBackup className="h-3.5 w-3.5 text-blue-600" />
               Yedek Al
             </button>
+            <span
+              className="hidden text-xs text-slate-500 lg:inline"
+              title={
+                backupStatus
+                  ? `Otomatik yedek her 30 dakikada bir alınır.\nKlasör: ${backupStatus.mirror_dir ?? backupStatus.backup_dir}`
+                  : ""
+              }
+            >
+              {backupStatus?.last_backup_at
+                ? `Son yedek: ${new Date(backupStatus.last_backup_at).toLocaleTimeString("tr-TR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
+                : "Yedek: bekleniyor"}
+            </span>
 
             <button
               type="button"
@@ -507,28 +534,28 @@ export function App() {
                 onClick={() =>
                   setModal({
                     kind: "debt",
-                    customerId: drawerCustomerId ?? customers[0]?.customer_id,
+                    customerId: drawerCustomerId ?? undefined,
                   })
                 }
-                disabled={customers.length === 0}
+                disabled={pickerCustomers.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 <PlusCircle className="h-4 w-4" />
-                Borç Ekle (F2)
+                Borç Ekle (F2 / F5)
               </button>
               <button
                 type="button"
                 onClick={() =>
                   setModal({
                     kind: "collection",
-                    customerId: drawerCustomerId ?? customers[0]?.customer_id,
+                    customerId: drawerCustomerId ?? undefined,
                   })
                 }
-                disabled={customers.length === 0}
+                disabled={pickerCustomers.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <MinusCircle className="h-4 w-4" />
-                Tahsilat Al (F3)
+                Tahsilat Al (F3 / F6)
               </button>
               <button
                 type="button"
@@ -702,7 +729,7 @@ export function App() {
           shopId={sessionCtx.shop_id}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
-          customers={customers}
+          customers={pickerCustomers}
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
@@ -719,7 +746,7 @@ export function App() {
           shopId={sessionCtx.shop_id}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
-          customers={customers}
+          customers={pickerCustomers}
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
