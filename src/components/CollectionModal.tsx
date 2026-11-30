@@ -160,7 +160,7 @@ export function CollectionModal({
               customers={customers}
               value={customerId}
               onChange={setCustomerId}
-              onPicked={() => window.setTimeout(() => amountInputRef.current?.focus(), 0)}
+              onPicked={() => amountInputRef.current?.focus()}
               autoFocus={!customerId}
               accentClass="focus:border-emerald-500"
             />
