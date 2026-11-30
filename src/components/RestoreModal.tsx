@@ -20,6 +20,8 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [extraDir, setExtraDir] = useState("");
+  const [dirMsg, setDirMsg] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const isAdmin = activeUser.role === "admin";
 
@@ -28,8 +30,22 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
       .listLocalBackups()
       .then(setFiles)
       .catch((e) => setError(String(e)));
+    api.getExtraBackupDir().then(setExtraDir).catch(() => undefined);
     rootRef.current?.focus();
   }, []);
+
+  const saveDir = async () => {
+    setDirMsg(null);
+    try {
+      await api.setExtraBackupDir(extraDir);
+      if (extraDir.trim()) await api.createManualBackup();
+      setFiles(await api.listLocalBackups());
+      setDirMsg(extraDir.trim() ? "Kaydedildi, ilk yedek bu klasöre alındı." : "Ek klasör kapatıldı.");
+    } catch (e) {
+      setDirMsg(`Hata: ${String(e)}`);
+    }
+    rootRef.current?.focus();
+  };
 
   const doRestore = async () => {
     const f = files[selected];
@@ -139,6 +155,40 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
                 </li>
               ))}
             </ul>
+            <div className="mt-4 border-t pt-3 dark:border-slate-700">
+              <label className="text-xs font-semibold" htmlFor="extra-dir">
+                Google Drive (veya başka) yedek klasörü
+              </label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  id="extra-dir"
+                  value={extraDir}
+                  onChange={(e) => setExtraDir(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void saveDir();
+                    }
+                    if (e.key === "Backspace" || e.key === "Escape") e.stopPropagation();
+                  }}
+                  placeholder="Örn: G:\\Drive'ım\\VeresiyePro Yedek"
+                  className="flex-1 rounded-lg border px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveDir()}
+                  className="rounded-lg border px-2 py-1 text-xs font-semibold"
+                >
+                  Kaydet
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Google Drive masaüstü uygulamasındaki bir klasörü yaz; yedekler oraya da kopyalanır
+                ve Drive'a kendiliğinden yüklenir. Bilgisayar bozulursa Drive'dan indirip burada seç.
+              </p>
+              {dirMsg && <p className="text-[11px] text-blue-700">{dirMsg}</p>}
+            </div>
             <p className="mt-3 text-xs text-slate-500">
               ↑↓: yedek seç · Enter: geri yükle · Esc: kapat
             </p>

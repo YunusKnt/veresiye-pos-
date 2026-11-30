@@ -297,8 +297,33 @@ pub fn get_backup_status(state: State<'_, AppState>) -> AppResult<backup::Backup
 }
 
 #[tauri::command]
+pub fn get_extra_backup_dir(state: State<'_, AppState>) -> AppResult<String> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    Ok(backup::extra_backup_dir(&conn)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn set_extra_backup_dir(state: State<'_, AppState>, dir: String) -> AppResult<()> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::set_extra_backup_dir(&conn, &dir)
+}
+
+#[tauri::command]
 pub fn list_local_backups(state: State<'_, AppState>) -> AppResult<Vec<BackupFileInfo>> {
+    let extra = {
+        let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+        backup::extra_backup_dir(&conn)
+    };
     let mut all = backup::list_local_backups(&state.backup_dir)?;
+    if let Some(x) = extra.as_deref() {
+        for b in backup::list_local_backups(x).unwrap_or_default() {
+            if !all.iter().any(|y| y.filename == b.filename) {
+                all.push(b);
+            }
+        }
+    }
     if let Some(m) = state.mirror_dir.as_deref() {
         for b in backup::list_local_backups(m).unwrap_or_default() {
             if !all.iter().any(|x| x.filename == b.filename) {

@@ -45,6 +45,21 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
 
       if (e.key === "Escape") {
         handlers.onEscape();
+        return;
+      }
+
+      // Veresiye 5 alışkanlığı: yazı yokken Backspace = Esc (pencereyi/defteri kapat).
+      if (e.key === "Backspace" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const t = e.target as HTMLElement | null;
+        const tag = t?.tagName;
+        if (tag === "SELECT") return;
+        if (tag === "INPUT" || tag === "TEXTAREA") {
+          const el = t as HTMLInputElement;
+          if (el.value && el.value.length > 0) return;
+        }
+        if (t?.isContentEditable) return;
+        e.preventDefault();
+        handlers.onEscape();
       }
     };
 

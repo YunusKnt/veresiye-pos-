@@ -158,6 +158,8 @@ pub fn run() {
             commands::discard_draft,
             commands::create_manual_backup,
             commands::get_backup_status,
+            commands::get_extra_backup_dir,
+            commands::set_extra_backup_dir,
             commands::list_local_backups,
             commands::restore_from_backup,
         ])

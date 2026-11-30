@@ -197,6 +197,8 @@ export const api = {
   discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
   createManualBackup: () => invoke<string>("create_manual_backup"),
   getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
+  getExtraBackupDir: () => invoke<string>("get_extra_backup_dir"),
+  setExtraBackupDir: (dir: string) => invoke<void>("set_extra_backup_dir", { dir }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),

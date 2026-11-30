@@ -47,7 +47,41 @@ pub fn backup_now(
     if let Some(mirror) = mirror_dir {
         let _ = mirror_snapshot(&snap, mirror);
     }
+    // Kullanıcının seçtiği ek klasör (ör. Google Drive masaüstü klasörü).
+    if let Some(extra) = extra_backup_dir(conn) {
+        let _ = mirror_snapshot(&snap, &extra);
+    }
     Ok(snap)
+}
+
+pub fn extra_backup_dir(conn: &Connection) -> Option<PathBuf> {
+    conn.query_row(
+        "SELECT value FROM app_meta WHERE key = 'extra_backup_dir'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .map(|v| v.trim().to_string())
+    .filter(|v| !v.is_empty())
+    .map(PathBuf::from)
+}
+
+pub fn set_extra_backup_dir(conn: &Connection, dir: &str) -> AppResult<()> {
+    let dir = dir.trim();
+    if !dir.is_empty() {
+        std::fs::create_dir_all(dir)?;
+        // yazılabilirlik testi
+        let probe = Path::new(dir).join(".veresiye_probe");
+        std::fs::write(&probe, b"ok")?;
+        let _ = std::fs::remove_file(&probe);
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('extra_backup_dir', ?1, ?2)",
+        params![dir, now_iso8601()],
+    )?;
+    Ok(())
 }
 
 fn mirror_snapshot(src: &Path, mirror_dir: &Path) -> AppResult<()> {
