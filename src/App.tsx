@@ -15,6 +15,7 @@ import {
   Search,
   Sun,
   UserPlus,
+  Users,
 } from "lucide-react";
 import { api } from "./lib/api";
 import { formatDateTR, formatKurusToTL } from "./lib/format";
@@ -29,6 +30,7 @@ import { SyncSettingsModal } from "./components/SyncSettingsModal";
 import { ImportWizardModal } from "./components/ImportWizardModal";
 import { ReportsModal } from "./components/ReportsModal";
 import { RestoreModal } from "./components/RestoreModal";
+import { DebtorListModal } from "./components/DebtorListModal";
 import type {
   AuthSessionView,
   BackupStatus,
@@ -48,7 +50,8 @@ type ActiveModal =
   | { kind: "sync_settings" }
   | { kind: "import_wizard" }
   | { kind: "reports" }
-  | { kind: "restore" };
+  | { kind: "restore" }
+  | { kind: "debtors" };
 
 const FILTER_TABS: Array<{ id: CustomerFilter; label: string }> = [
   { id: "aktif", label: "Aktif Cariler" },
@@ -374,6 +377,15 @@ export function App() {
             >
               <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
               Raporlar
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "debtors" })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <Users className="h-3.5 w-3.5 text-rose-600" />
+              Borçlu Listesi
             </button>
 
             <button
@@ -721,6 +733,17 @@ export function App() {
       </main>
 
       {/* Modals & Drawer */}
+      {modal.kind === "debtors" && (
+        <DebtorListModal
+          shopId={sessionCtx.shop_id}
+          shopName={sessionCtx.shop_name}
+          onClose={() => setModal({ kind: "none" })}
+          onOpenCustomer={(id) => {
+            setModal({ kind: "none" });
+            setDrawerCustomerId(id);
+          }}
+        />
+      )}
       {modal.kind === "restore" && (
         <RestoreModal activeUser={activeUser} onClose={() => setModal({ kind: "none" })} />
       )}

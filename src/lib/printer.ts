@@ -84,7 +84,11 @@ export function printCustomerStatement(
 </body>
 </html>`;
 
-  // Tauri/WebView2 does not open window.open() popups, so print from a hidden iframe instead.
+  printHtmlViaFrame(html);
+}
+
+/** Tauri/WebView2 window.open() popup açmaz; gizli iframe ile yazdırır. */
+export function printHtmlViaFrame(html: string): void {
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText =
@@ -107,4 +111,40 @@ export function printCustomerStatement(
     // Fallback cleanup in case afterprint never fires.
     window.setTimeout(() => frame.remove(), 120000);
   }, 250);
+}
+
+export function printDebtorList(shopName: string, customers: CustomerBalance[]): void {
+  const today = formatDateTR(new Date().toISOString());
+  const total = customers.reduce((a, c) => a + c.balance_kurus, 0);
+  const rows = customers
+    .map(
+      (c, i) => `<tr>
+        <td>${i + 1}</td>
+        <td>${escapeHtml(c.full_name)}${c.nickname ? ` (${escapeHtml(c.nickname)})` : ""}</td>
+        <td>${escapeHtml(c.phone || "")}</td>
+        <td>${c.last_tx_at ? escapeHtml(formatDateTR(c.last_tx_at)) : "-"}</td>
+        <td class="num">${escapeHtml(formatKurusToTL(c.balance_kurus))}</td>
+      </tr>`
+    )
+    .join("");
+  printHtmlViaFrame(`<!doctype html><html lang="tr"><head><meta charset="utf-8" />
+<title>Borçlu Listesi</title>
+<style>
+  @page { size: A4 portrait; margin: 14mm; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 12px; color: #111; margin: 0; }
+  h1 { margin: 0; font-size: 20px; }
+  .meta { color: #444; margin: 4px 0 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 5px 7px; border-bottom: 1px solid #ddd; text-align: left; }
+  th { border-bottom: 1px solid #333; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .total { margin-top: 10px; border-top: 2px solid #111; padding-top: 6px; display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; }
+  thead { display: table-header-group; } tr { page-break-inside: avoid; }
+</style></head><body>
+  <h1>${escapeHtml(shopName)}</h1>
+  <div class="meta">Borçlu Listesi · ${escapeHtml(today)} · ${customers.length} kişi</div>
+  <table><thead><tr><th>#</th><th>Müşteri</th><th>Telefon</th><th>Son İşlem</th><th class="num">Bakiye</th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="5">Borçlu yok</td></tr>'}</tbody></table>
+  <div class="total"><span>TOPLAM ALACAK</span><span class="num">${escapeHtml(formatKurusToTL(total))}</span></div>
+</body></html>`);
 }

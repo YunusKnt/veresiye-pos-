@@ -73,3 +73,25 @@ export function downloadFullShopJson(jsonText: string, shopName: string): void {
   const dateTag = new Date().toISOString().slice(0, 10);
   triggerDownload(blob, `VeresiyePro_TamYedek_${safeName}_${dateTag}.json`);
 }
+
+export function exportDebtorListXlsx(shopName: string, customers: CustomerBalance[]): void {
+  const rows = customers.map((c) => ({
+    "Müşteri": c.full_name,
+    Lakap: c.nickname || "",
+    Telefon: c.phone || "",
+    "Son İşlem": c.last_tx_at ? formatDateTR(c.last_tx_at) : "",
+    "Bakiye (₺)": Number((c.balance_kurus / 100).toFixed(2)),
+  }));
+  const total = customers.reduce((a, c) => a + c.balance_kurus, 0);
+  rows.push({
+    "Müşteri": "TOPLAM",
+    Lakap: "",
+    Telefon: "",
+    "Son İşlem": "",
+    "Bakiye (₺)": Number((total / 100).toFixed(2)),
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Borçlu Listesi");
+  const day = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `${shopName.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]+/g, "_")}_Borclu_Listesi_${day}.xlsx`);
+}
