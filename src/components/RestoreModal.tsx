@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { DatabaseBackup, X } from "lucide-react";
 import { api } from "../lib/api";
-import type { BackupFileInfo, UserSummary } from "../types/domain";
+import { open } from "@tauri-apps/plugin-shell";
+import type { BackupFileInfo, DriveBackup, GDriveStatus, UserSummary } from "../types/domain";
+
+interface Item {
+  key: string;
+  name: string;
+  size_bytes: number;
+  path?: string;
+  driveId?: string;
+}
 
 interface RestoreModalProps {
   activeUser: UserSummary;
@@ -15,7 +24,16 @@ function parseStamp(filename: string): string {
 }
 
 export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
-  const [files, setFiles] = useState<BackupFileInfo[]>([]);
+  const [local, setLocal] = useState<BackupFileInfo[]>([]);
+  const [drive, setDrive] = useState<DriveBackup[]>([]);
+  const [gd, setGd] = useState<GDriveStatus | null>(null);
+  const [gdBusy, setGdBusy] = useState(false);
+  const files: Item[] = [
+    ...local.map((f) => ({ key: f.path, name: f.filename, size_bytes: f.size_bytes, path: f.path })),
+    ...drive
+      .filter((d) => !local.some((l) => l.filename === d.name))
+      .map((d) => ({ key: `drive:${d.id}`, name: d.name, size_bytes: d.size_bytes, driveId: d.id })),
+  ].sort((a, b) => b.name.localeCompare(a.name));
   const [selected, setSelected] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -28,18 +46,56 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
   useEffect(() => {
     api
       .listLocalBackups()
-      .then(setFiles)
+      .then(setLocal)
       .catch((e) => setError(String(e)));
+    void refreshDrive();
     api.getExtraBackupDir().then(setExtraDir).catch(() => undefined);
     rootRef.current?.focus();
   }, []);
+
+  const refreshDrive = async () => {
+    try {
+      const st = await api.gdriveStatus();
+      setGd(st);
+      if (st.connected) setDrive(await api.gdriveListBackups());
+    } catch (e) {
+      setDirMsg(`Drive: ${String(e)}`);
+    }
+  };
+
+  const connectDrive = async () => {
+    setGdBusy(true);
+    setDirMsg("Tarayıcıda Google girişini tamamla...");
+    try {
+      const url = await api.gdriveStartAuth();
+      const waiting = api.gdriveFinishAuth();
+      await open(url);
+      const st = await waiting;
+      setGd(st);
+      setDirMsg("Google Drive bağlandı, ilk yedek yükleniyor...");
+      await api.createManualBackup();
+      await api.gdriveUploadLatest();
+      await refreshDrive();
+      setDirMsg("Google Drive bağlandı ve ilk yedek yüklendi.");
+    } catch (e) {
+      setDirMsg(`Hata: ${String(e)}`);
+    }
+    setGdBusy(false);
+    rootRef.current?.focus();
+  };
+
+  const disconnectDrive = async () => {
+    await api.gdriveDisconnect();
+    setDrive([]);
+    await refreshDrive();
+  };
 
   const saveDir = async () => {
     setDirMsg(null);
     try {
       await api.setExtraBackupDir(extraDir);
       if (extraDir.trim()) await api.createManualBackup();
-      setFiles(await api.listLocalBackups());
+      setLocal(await api.listLocalBackups());
       setDirMsg(extraDir.trim() ? "Kaydedildi, ilk yedek bu klasöre alındı." : "Ek klasör kapatıldı.");
     } catch (e) {
       setDirMsg(`Hata: ${String(e)}`);
@@ -53,7 +109,10 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
     setBusy(true);
     setError(null);
     try {
-      await api.restoreFromBackup(f.path, activeUser.id);
+      let path = f.path;
+      if (!path && f.driveId) path = await api.gdriveDownloadBackup(f.driveId, f.name);
+      if (!path) throw new Error("Yedek dosyası bulunamadı");
+      await api.restoreFromBackup(path, activeUser.id);
       window.location.reload();
     } catch (e) {
       setError(String(e));
@@ -109,7 +168,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
         {confirming ? (
           <div className="space-y-3">
             <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
-              <strong>{parseStamp(files[selected]?.filename ?? "")}</strong> tarihli yedek geri
+              <strong>{parseStamp(files[selected]?.name ?? "")}</strong> tarihli yedek geri
               yüklenecek. Şu anki tüm kayıtlar bu yedekteki hale döner (öncesinde otomatik güvenlik
               yedeği alınır). Emin misin?
             </p>
@@ -138,7 +197,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
                 <li className="p-3 text-sm text-slate-500">Yedek bulunamadı.</li>
               )}
               {files.map((f, i) => (
-                <li key={f.path}>
+                <li key={f.key}>
                   <button
                     type="button"
                     onClick={() => setSelected(i)}
@@ -147,7 +206,7 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
                       i === selected ? "bg-blue-50 ring-1 ring-blue-400 dark:bg-slate-800" : ""
                     }`}
                   >
-                    <span className="font-medium">{parseStamp(f.filename)}</span>
+                    <span className="font-medium">{parseStamp(f.name)}{f.driveId ? " ☁" : ""}</span>
                     <span className="text-xs text-slate-500">
                       {(f.size_bytes / 1024).toFixed(0)} KB
                     </span>
@@ -156,6 +215,35 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
               ))}
             </ul>
             <div className="mt-4 border-t pt-3 dark:border-slate-700">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="text-xs">
+                  <div className="font-semibold">Google Drive</div>
+                  <div className="text-slate-500">
+                    {gd?.connected
+                      ? `Bağlı${gd.email ? `: ${gd.email}` : ""}${
+                          gd.last_upload_at
+                            ? ` · son yükleme ${new Date(gd.last_upload_at).toLocaleString("tr-TR")}`
+                            : ""
+                        }`
+                      : "Bağlı değil — yedekler yalnızca bu bilgisayarda"}
+                  </div>
+                  {gd?.last_error && <div className="text-red-600">{gd.last_error}</div>}
+                </div>
+                {gd?.connected ? (
+                  <button type="button" onClick={() => void disconnectDrive()} className="rounded-lg border px-2 py-1 text-xs">
+                    Bağlantıyı kes
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={gdBusy}
+                    onClick={() => void connectDrive()}
+                    className="rounded-lg bg-blue-600 px-2 py-1 text-xs font-semibold text-white"
+                  >
+                    {gdBusy ? "Bekleniyor..." : "Google ile bağlan"}
+                  </button>
+                )}
+              </div>
               <label className="text-xs font-semibold" htmlFor="extra-dir">
                 Google Drive (veya başka) yedek klasörü
               </label>

@@ -4,6 +4,7 @@ pub mod commands;
 pub mod db;
 pub mod drafts;
 pub mod error;
+pub mod gdrive;
 pub mod ledger;
 pub mod migration;
 pub mod models;
@@ -122,6 +123,22 @@ pub fn run() {
                         1800,
                     );
                 };
+                // Google Drive: bağlıysa ve son yüklemeden 60 dk geçtiyse en yeni yedeği yükle.
+                let due = state
+                    .conn
+                    .lock()
+                    .map(|c| gdrive::upload_due(&c, 3600))
+                    .unwrap_or(false);
+                if due {
+                    if let Ok(list) = backup::list_local_backups(&state.backup_dir) {
+                        if let Some(latest) = list.into_iter().next() {
+                            let _ = tauri::async_runtime::block_on(gdrive::upload_file(
+                                &state.conn,
+                                std::path::Path::new(&latest.path),
+                            ));
+                        }
+                    }
+                }
             });
 
             Ok(())
@@ -159,6 +176,13 @@ pub fn run() {
             commands::create_manual_backup,
             commands::get_backup_status,
             commands::get_extra_backup_dir,
+            commands::gdrive_status,
+            commands::gdrive_start_auth,
+            commands::gdrive_finish_auth,
+            commands::gdrive_disconnect,
+            commands::gdrive_upload_latest,
+            commands::gdrive_list_backups,
+            commands::gdrive_download_backup,
             commands::set_extra_backup_dir,
             commands::list_local_backups,
             commands::restore_from_backup,

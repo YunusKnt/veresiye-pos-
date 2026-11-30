@@ -271,6 +271,7 @@ export function App() {
     try {
       const path = await api.createManualBackup();
       showToast(`Yedek oluşturuldu: ${path.split(/[\\/]/).pop()}`);
+      void api.gdriveUploadLatest().catch(() => undefined);
       if (sessionCtx) await refreshData(sessionCtx.shop_id, searchQuery, filter);
     } catch (err) {
       setError(String(err));

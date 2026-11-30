@@ -183,3 +183,16 @@ export interface PeriodReport {
   top_debtors: CustomerBalance[];
   inactive_debtors: CustomerBalance[];
 }
+
+export interface GDriveStatus {
+  connected: boolean;
+  email: string | null;
+  last_upload_at: string | null;
+  last_error: string | null;
+}
+
+export interface DriveBackup {
+  id: string;
+  name: string;
+  size_bytes: number;
+}

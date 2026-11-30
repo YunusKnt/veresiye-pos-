@@ -349,3 +349,62 @@ pub fn restore_from_backup(
         &actor_user_id,
     )
 }
+
+
+// ---- Google Drive ----
+#[tauri::command]
+pub fn gdrive_status(state: State<'_, AppState>) -> AppResult<crate::gdrive::GDriveStatus> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    Ok(crate::gdrive::status(&conn))
+}
+
+#[tauri::command]
+pub fn gdrive_start_auth() -> AppResult<String> {
+    crate::gdrive::start_auth()
+}
+
+#[tauri::command]
+pub async fn gdrive_finish_auth(state: State<'_, AppState>) -> AppResult<crate::gdrive::GDriveStatus> {
+    let (code, verifier, port) =
+        tauri::async_runtime::spawn_blocking(crate::gdrive::wait_for_code)
+            .await
+            .map_err(|e| AppError::Validation(e.to_string()))??;
+    let (access, refresh) = crate::gdrive::exchange_code(&code, &verifier, port).await?;
+    let email = crate::gdrive::fetch_email(&access).await;
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    crate::gdrive::save_connection(&conn, &refresh, email.as_deref())?;
+    Ok(crate::gdrive::status(&conn))
+}
+
+#[tauri::command]
+pub fn gdrive_disconnect(state: State<'_, AppState>) -> AppResult<()> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    crate::gdrive::disconnect(&conn)
+}
+
+/// En yeni yerel yedeği Drive'a yükler.
+#[tauri::command]
+pub async fn gdrive_upload_latest(state: State<'_, AppState>) -> AppResult<()> {
+    let latest = backup::list_local_backups(&state.backup_dir)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::NotFound("Yedek yok".to_string()))?;
+    crate::gdrive::upload_file(&state.conn, &PathBuf::from(latest.path)).await
+}
+
+#[tauri::command]
+pub async fn gdrive_list_backups(state: State<'_, AppState>) -> AppResult<Vec<crate::gdrive::DriveBackup>> {
+    crate::gdrive::list_backups(&state.conn).await
+}
+
+/// Drive yedeğini indirir; dönen yol `restore_from_backup`'a verilir.
+#[tauri::command]
+pub async fn gdrive_download_backup(
+    state: State<'_, AppState>,
+    file_id: String,
+    name: String,
+) -> AppResult<String> {
+    let dir = state.backup_dir.join("drive_indirilen");
+    let p = crate::gdrive::download_backup(&state.conn, &file_id, &name, &dir).await?;
+    Ok(p.to_string_lossy().to_string())
+}

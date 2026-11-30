@@ -3,6 +3,8 @@ import type {
   AuthSessionView,
   BackupStatus,
   BackupFileInfo,
+  GDriveStatus,
+  DriveBackup,
   CommitImportResult,
   CustomerBalance,
   CustomerFilter,
@@ -199,6 +201,14 @@ export const api = {
   getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
   getExtraBackupDir: () => invoke<string>("get_extra_backup_dir"),
   setExtraBackupDir: (dir: string) => invoke<void>("set_extra_backup_dir", { dir }),
+  gdriveStatus: () => invoke<GDriveStatus>("gdrive_status"),
+  gdriveStartAuth: () => invoke<string>("gdrive_start_auth"),
+  gdriveFinishAuth: () => invoke<GDriveStatus>("gdrive_finish_auth"),
+  gdriveDisconnect: () => invoke<void>("gdrive_disconnect"),
+  gdriveUploadLatest: () => invoke<void>("gdrive_upload_latest"),
+  gdriveListBackups: () => invoke<DriveBackup[]>("gdrive_list_backups"),
+  gdriveDownloadBackup: (fileId: string, name: string) =>
+    invoke<string>("gdrive_download_backup", { fileId, name }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
