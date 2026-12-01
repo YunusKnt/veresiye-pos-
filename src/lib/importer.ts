@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { api } from "./api";
 import { parseTLInputToKurus } from "./format";
 import type { CustomerBalance } from "../types/domain";
 
@@ -15,11 +16,13 @@ export type TargetField =
 
 export interface ParsedImportFile {
   filename: string;
-  encoding: "UTF-8" | "Windows-1254" | "Binary (Excel)";
+  encoding: "UTF-8" | "Windows-1254" | "Binary (Excel)" | "Terkon .exa";
   delimiter: string;
   headers: string[];
   rawRows: string[][];
   suggestedMapping: Record<number, TargetField>;
+  /** Sihirbazda gösterilen kaynak açıklaması (örn. Terkon yedeğinin tarihi ve hareket sayısı). */
+  sourceNote?: string;
 }
 
 export interface ValidatedImportRow {
@@ -147,11 +150,6 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-const TERKON_EXA_MESSAGE =
-  "Bu dosya Terkon Veresiye 5'in kendi yedek biçimidir (.exa) ve doğrudan okunamaz. " +
-  "Veresiye 5'te üst araç çubuğundaki «Excel'e Aktar» düğmesiyle müşteri listesini " +
-  ".xls / .xlsx olarak kaydedin, sonra o dosyayı seçin.";
-
 /** İlk 15 satırda hem ünvan/ad hem bakiye/borç sütunu olan satır başlıktır; yoksa 0. */
 function findHeaderRowIndex(rows: string[][]): number {
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
@@ -173,7 +171,21 @@ function isTotalsRow(row: string[]): boolean {
 export async function parseImportFile(file: File): Promise<ParsedImportFile> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".exa")) {
-    throw new Error(TERKON_EXA_MESSAGE);
+    // Terkon / EXA Bilişim "Veresiye 5" yedeği: çözme Rust tarafında yapılır (zlib + SQLite).
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const exa = await api.readExaBackup(bytes);
+    return {
+      filename: file.name,
+      encoding: "Terkon .exa",
+      delimiter: "—",
+      headers: exa.headers,
+      rawRows: exa.rows,
+      suggestedMapping: autoMapHeaders(exa.headers),
+      sourceNote:
+        `Veresiye 5 yedeği${exa.firm_name ? ` · ${exa.firm_name}` : ""}` +
+        `${exa.backup_date ? ` · ${exa.backup_date}` : ""} · ${exa.customer_count} cari. ` +
+        `Cari bakiyeleri aktarılır; ${exa.movement_count.toLocaleString("tr-TR")} geçmiş hareket aktarılmaz.`,
+    };
   }
   const buf = await file.arrayBuffer();
 

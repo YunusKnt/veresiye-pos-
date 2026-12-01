@@ -4,6 +4,7 @@ pub mod commands;
 pub mod db;
 pub mod drafts;
 pub mod error;
+pub mod exa;
 pub mod gdrive;
 pub mod ledger;
 pub mod migration;
@@ -182,6 +183,7 @@ pub fn run() {
             commands::get_backup_status,
             commands::get_extra_backup_dir,
             commands::get_owner_whatsapp,
+            commands::read_exa_backup,
             commands::set_owner_whatsapp,
             commands::restore_from_upload,
             commands::get_backup_summary,

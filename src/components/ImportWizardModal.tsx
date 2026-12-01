@@ -90,11 +90,7 @@ export function ImportWizardModal({
       setParsed(result);
       setMapping(result.suggestedMapping);
     } catch (err) {
-      setError(
-        file.name.toLowerCase().endsWith(".exa") && err instanceof Error
-          ? err.message
-          : `Dosya okunamadı: ${String(err)}`
-      );
+      setError(`Dosya okunamadı: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -208,6 +204,11 @@ export function ImportWizardModal({
                   <span className="font-semibold text-blue-600">{parsed.encoding}</span> · Ayraç:{" "}
                   <span className="font-semibold">{parsed.delimiter}</span> · {parsed.rawRows.length}{" "}
                   satır
+                  {parsed.sourceNote && (
+                    <div className="mt-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                      {parsed.sourceNote}
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-semibold">Mükerrer Müşteri:</span>

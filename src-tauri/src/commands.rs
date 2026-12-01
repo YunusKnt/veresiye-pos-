@@ -513,3 +513,9 @@ pub fn set_owner_whatsapp(state: State<'_, AppState>, phone: String) -> AppResul
     )?;
     Ok(())
 }
+
+/// Terkon Veresiye 5 yedeğini (.exa) çözer ve müşteri/bakiye önizlemesi döndürür (veritabanına yazmaz).
+#[tauri::command]
+pub fn read_exa_backup(bytes: Vec<u8>) -> AppResult<crate::exa::ExaPreview> {
+    crate::exa::read_exa(&bytes)
+}

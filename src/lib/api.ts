@@ -202,6 +202,7 @@ export const api = {
   getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
   getExtraBackupDir: () => invoke<string>("get_extra_backup_dir"),
   setExtraBackupDir: (dir: string) => invoke<void>("set_extra_backup_dir", { dir }),
+  readExaBackup: (bytes: number[]) => invoke<ExaPreview>("read_exa_backup", { bytes }),
   getOwnerWhatsApp: () => invoke<string>("get_owner_whatsapp"),
   setOwnerWhatsApp: (phone: string) => invoke<void>("set_owner_whatsapp", { phone }),
   gdriveStatus: () => invoke<GDriveStatus>("gdrive_status"),
@@ -220,3 +221,12 @@ export const api = {
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
 };
+
+export interface ExaPreview {
+  firm_name: string;
+  backup_date: string;
+  customer_count: number;
+  movement_count: number;
+  headers: string[];
+  rows: string[][];
+}
