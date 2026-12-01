@@ -283,6 +283,77 @@ mod tests {
     }
 
     #[test]
+    fn test_import_with_history_keeps_balance_dates_and_is_not_duplicated() {
+        use crate::migration::ImportHistoryEntry;
+        let (_dir, mut conn, shop_id, admin_id, device_id) = setup_test_env();
+        let entry = |t: &str, amt: i64, at: &str| ImportHistoryEntry {
+            entry_type: t.to_string(),
+            signed_amount_kurus: amt,
+            note: String::new(),
+            created_at: at.to_string(),
+        };
+        let mk_rows = || {
+            vec![
+                ImportRowInput {
+                    full_name: "Eski Cari".into(),
+                    balance_kurus: 75_050,
+                    credit_limit_kurus: Some(1_000_000),
+                    archived: Some(true),
+                    history: Some(vec![
+                        entry("borc", 100_050, "2025-01-05T08:00:00+00:00"),
+                        entry("tahsilat", -25_000, "2025-02-01T09:30:00+00:00"),
+                    ]),
+                    ..Default::default()
+                },
+                // Aynı adlı ikinci kart ayrı cari olarak gelir.
+                ImportRowInput {
+                    full_name: "Eski Cari".into(),
+                    history: Some(vec![entry("borc", 500, "2025-03-01T08:00:00+00:00")]),
+                    ..Default::default()
+                },
+            ]
+        };
+        let input = |rows| CommitImportInput {
+            shop_id: shop_id.clone(),
+            source_filename: "t.exa".into(),
+            duplicate_strategy: DuplicateStrategy::Merge,
+            rows,
+            actor_user_id: admin_id.clone(),
+            device_id: device_id.clone(),
+        };
+        let res = crate::migration::commit_import_batch(&mut conn, input(mk_rows())).expect("commit");
+        assert_eq!(res.created_customers, 2);
+        assert_eq!(res.ledger_entries_created, 3);
+
+        let (status, limit): (String, i64) = conn
+            .query_row(
+                "SELECT status, credit_limit_kurus FROM customers WHERE shop_id = ?1 AND credit_limit_kurus > 0",
+                [&shop_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "arsiv");
+        assert_eq!(limit, 1_000_000);
+        let total: i64 = conn
+            .query_row("SELECT SUM(signed_amount_kurus) FROM ledger_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 75_550);
+        let first_at: String = conn
+            .query_row("SELECT MIN(created_at) FROM ledger_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(first_at, "2025-01-05T08:00:00+00:00");
+
+        // Aynı dosya ikinci kez içe aktarılırsa geçmiş çiftlenmez: mevcut cariler atlanır.
+        let again = crate::migration::commit_import_batch(&mut conn, input(mk_rows())).expect("again");
+        assert_eq!(again.created_customers, 0);
+        assert_eq!(again.skipped_rows, 2);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM ledger_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
+    }
+
+    #[test]
     fn test_daily_auto_backup_idempotent_and_restore() {
         let (dir, mut conn, shop_id, admin_id, device_id) = setup_test_env();
         let backup_dir = dir.path().join("backups");
@@ -340,14 +411,7 @@ mod tests {
                 shop_id: String::new(),
                 source_filename: String::new(),
                 duplicate_strategy: DuplicateStrategy::Merge,
-                rows: vec![ImportRowInput {
-                    full_name: String::new(),
-                    nickname: None,
-                    phone: None,
-                    address: None,
-                    note: None,
-                    balance_kurus: 0,
-                }],
+                rows: vec![ImportRowInput::default()],
                 actor_user_id: String::new(),
                 device_id: String::new(),
             },

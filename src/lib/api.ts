@@ -68,6 +68,10 @@ export const api = {
       address?: string;
       note?: string;
       balance_kurus: number;
+      credit_limit_kurus?: number;
+      archived?: boolean;
+      customer_created_at?: string;
+      history?: ExaMovement[];
     }>;
     actor_user_id: string;
     device_id: string;
@@ -222,7 +226,23 @@ export const api = {
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
 };
 
+export interface ExaMovement {
+  entry_type: "borc" | "tahsilat" | "devir";
+  signed_amount_kurus: number;
+  note: string;
+  created_at: string;
+}
+
+export interface ExaCustomerMeta {
+  archived: boolean;
+  credit_limit_kurus: number;
+  created_at: string | null;
+  history: ExaMovement[];
+}
+
 export interface ExaPreview {
+  importable_movement_count: number;
+  meta: Record<string, ExaCustomerMeta>;
   firm_name: string;
   backup_date: string;
   customer_count: number;

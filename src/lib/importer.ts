@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { api } from "./api";
+import { api, type ExaCustomerMeta } from "./api";
 import { parseTLInputToKurus } from "./format";
 import type { CustomerBalance } from "../types/domain";
 
@@ -23,6 +23,8 @@ export interface ParsedImportFile {
   suggestedMapping: Record<number, TargetField>;
   /** Sihirbazda gösterilen kaynak açıklaması (örn. Terkon yedeğinin tarihi ve hareket sayısı). */
   sourceNote?: string;
+  /** Terkon .exa: "Cari ID" -> limit, arşiv durumu ve tam hareket geçmişi. */
+  exaMeta?: Record<string, ExaCustomerMeta>;
 }
 
 export interface ValidatedImportRow {
@@ -59,7 +61,9 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   headers.forEach((raw, idx) => {
     const h = normalizeHeader(raw);
     // Terkon Veresiye 5 başlıkları: Cari Ünvan, Bakiye, T.Borç, T.Alacak, Son İşlem
-    if (/^(cari )?unvan$|^cari unvan$/.test(h)) {
+    if (/^cari id$/.test(h)) {
+      mapping[idx] = "ignore";
+    } else if (/^(cari )?unvan$|^cari unvan$/.test(h)) {
       mapping[idx] = "full_name";
     } else if (/^t ?borc$|^toplam borc$/.test(h)) {
       mapping[idx] = "debt";
@@ -181,10 +185,11 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
       headers: exa.headers,
       rawRows: exa.rows,
       suggestedMapping: autoMapHeaders(exa.headers),
+      exaMeta: exa.meta,
       sourceNote:
         `Veresiye 5 yedeği${exa.firm_name ? ` · ${exa.firm_name}` : ""}` +
-        `${exa.backup_date ? ` · ${exa.backup_date}` : ""} · ${exa.customer_count} cari. ` +
-        `Cari bakiyeleri aktarılır; ${exa.movement_count.toLocaleString("tr-TR")} geçmiş hareket aktarılmaz.`,
+        `${exa.backup_date ? ` · ${exa.backup_date}` : ""} · ${exa.customer_count} cari, ` +
+        `${exa.importable_movement_count.toLocaleString("tr-TR")} hareket (borç, tahsilat, limit, geçmiş tarihler) birebir aktarılacak.`,
     };
   }
   const buf = await file.arrayBuffer();
@@ -254,7 +259,8 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
 export function validateImportRows(
   rawRows: string[][],
   mapping: Record<number, TargetField>,
-  existingCustomers: CustomerBalance[]
+  existingCustomers: CustomerBalance[],
+  opts: { lenientPhone?: boolean } = {}
 ): ValidatedImportRow[] {
   const byName = new Map<string, string>();
   const byPhone = new Map<string, string>();
@@ -290,7 +296,7 @@ export function validateImportRows(
     const errors: string[] = [];
     if (!full_name) errors.push("Ad Soyad boş");
 
-    if (phone) {
+    if (phone && !opts.lenientPhone) {
       const digits = phone.replace(/\D/g, "");
       if (digits.length < 10) errors.push("Telefon eksik (<10 hane)");
     }

@@ -14,7 +14,18 @@ pub enum DuplicateStrategy {
     CreateNew,
 }
 
+/// Kaynak programdan (ör. Veresiye 5) gelen tek bir geçmiş hareket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportHistoryEntry {
+    /// "borc" | "tahsilat" | "devir"
+    pub entry_type: String,
+    pub signed_amount_kurus: i64,
+    pub note: String,
+    /// Orijinal işlem zamanı (RFC 3339, UTC).
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImportRowInput {
     pub full_name: String,
     pub nickname: Option<String>,
@@ -22,6 +33,15 @@ pub struct ImportRowInput {
     pub address: Option<String>,
     pub note: Option<String>,
     pub balance_kurus: i64,
+    #[serde(default)]
+    pub credit_limit_kurus: Option<i64>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+    #[serde(default)]
+    pub customer_created_at: Option<String>,
+    /// Doluysa devir bakiyesi yerine bu hareketler tek tek işlenir.
+    #[serde(default)]
+    pub history: Option<Vec<ImportHistoryEntry>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +127,7 @@ pub fn commit_import_batch(
     let mut merged_customers = 0usize;
     let mut skipped_rows = 0usize;
     let mut ledger_entries_created = 0usize;
+    let mut batch_customer_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for row in &input.rows {
         let name = row.full_name.trim();
@@ -136,7 +157,18 @@ pub fn commit_import_batch(
             .optional()?
         };
 
+        let has_history = row.history.as_ref().is_some_and(|h| !h.is_empty());
+        // Aynı dosyadaki aynı adlı iki ayrı kart (geçmişli aktarım) birleştirilmez / atlanmaz.
+        let existing_id = match existing_id {
+            Some(id) if has_history && batch_customer_ids.contains(&id) => None,
+            other => other,
+        };
         let target_customer_id = match (existing_id, &input.duplicate_strategy) {
+            // Geçmişi olan satır, zaten var olan cariye ikinci kez eklenirse hareketler çiftlenir.
+            (Some(_), _) if has_history && !matches!(input.duplicate_strategy, DuplicateStrategy::CreateNew) => {
+                skipped_rows += 1;
+                continue;
+            }
             (Some(_), DuplicateStrategy::Skip) => {
                 skipped_rows += 1;
                 continue;
@@ -147,10 +179,13 @@ pub fn commit_import_batch(
             }
             _ => {
                 let cid = new_uuid_v7();
+                let limit = row.credit_limit_kurus.unwrap_or(0).max(0);
+                let status = if row.archived.unwrap_or(false) { "arsiv" } else { "aktif" };
+                let created = row.customer_created_at.clone().unwrap_or_else(|| now.clone());
                 tx.execute(
                     "INSERT INTO customers (id, shop_id, full_name, nickname, phone, address, note, credit_limit_kurus, due_days, status, created_by, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 30, 'aktif', ?8, ?9, ?10)",
-                    params![cid, input.shop_id, name, nickname, phone, address, note, input.actor_user_id, now, now],
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 30, ?9, ?10, ?11, ?12)",
+                    params![cid, input.shop_id, name, nickname, phone, address, note, limit, status, input.actor_user_id, created, now],
                 )?;
                 tx.execute(
                     "INSERT INTO outbox_events (id, shop_id, entity_type, entity_id, operation, payload_json, sync_status, retry_count, created_at)
@@ -167,11 +202,11 @@ pub fn commit_import_batch(
                             "phone": phone,
                             "address": address,
                             "note": note,
-                            "credit_limit_kurus": 0,
+                            "credit_limit_kurus": limit,
                             "due_days": 30,
-                            "status": "aktif",
+                            "status": status,
                             "created_by": input.actor_user_id,
-                            "created_at": now,
+                            "created_at": created,
                             "updated_at": now
                         })
                         .to_string(),
@@ -179,11 +214,64 @@ pub fn commit_import_batch(
                     ],
                 )?;
                 created_customers += 1;
+                batch_customer_ids.insert(cid.clone());
                 cid
             }
         };
 
-        if row.balance_kurus != 0 {
+        if has_history {
+            for h in row.history.as_ref().into_iter().flatten() {
+                let (etype, method): (&str, Option<&str>) = match h.entry_type.as_str() {
+                    "borc" if h.signed_amount_kurus > 0 => ("borc", None),
+                    "tahsilat" if h.signed_amount_kurus < 0 => ("tahsilat", Some("nakit")),
+                    _ if h.signed_amount_kurus != 0 => ("devir", None),
+                    _ => continue,
+                };
+                let entry_id = new_uuid_v7();
+                tx.prepare_cached(
+                    "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11)",
+                )?
+                .execute(params![
+                    entry_id,
+                    input.shop_id,
+                    target_customer_id,
+                    etype,
+                    h.signed_amount_kurus,
+                    method,
+                    h.note,
+                    batch_id,
+                    input.actor_user_id,
+                    input.device_id,
+                    h.created_at
+                ])?;
+                tx.prepare_cached(
+                    "INSERT INTO outbox_events (id, shop_id, entity_type, entity_id, operation, payload_json, sync_status, retry_count, created_at)
+                     VALUES (?1, ?2, 'ledger_entry', ?3, 'append', ?4, 'pending', 0, ?5)",
+                )?
+                .execute(params![
+                    new_uuid_v7(),
+                    input.shop_id,
+                    entry_id,
+                    json!({
+                        "id": entry_id,
+                        "shop_id": input.shop_id,
+                        "customer_id": target_customer_id,
+                        "entry_type": etype,
+                        "signed_amount_kurus": h.signed_amount_kurus,
+                        "payment_method": method,
+                        "note": h.note,
+                        "import_batch_id": batch_id,
+                        "created_by": input.actor_user_id,
+                        "device_id": input.device_id,
+                        "created_at": h.created_at
+                    })
+                    .to_string(),
+                    now
+                ])?;
+                ledger_entries_created += 1;
+            }
+        } else if row.balance_kurus != 0 {
             let entry_id = new_uuid_v7();
             let entry_note = if note.is_empty() {
                 "Devir Bakiyesi (İçe Aktarım)".to_string()

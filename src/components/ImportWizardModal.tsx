@@ -68,7 +68,9 @@ export function ImportWizardModal({
 
   const validatedRows = useMemo(() => {
     if (!parsed) return [];
-    return validateImportRows(parsed.rawRows, mapping, existingCustomers);
+    return validateImportRows(parsed.rawRows, mapping, existingCustomers, {
+      lenientPhone: parsed.encoding === "Terkon .exa",
+    });
   }, [parsed, mapping, existingCustomers]);
 
   const validRows = useMemo(
@@ -103,19 +105,29 @@ export function ImportWizardModal({
         shop_id: shopId,
         source_filename: parsed.filename,
         duplicate_strategy: dupStrategy,
-        rows: validRows.map((r) => ({
-          full_name: r.full_name,
-          nickname: r.nickname || undefined,
-          phone: r.phone || undefined,
-          address: r.address || undefined,
-          note: r.note || undefined,
-          balance_kurus: r.balance_kurus,
-        })),
+        rows: validRows.map((r) => {
+          // Terkon .exa: satırın "Cari ID" sütunundan limit, arşiv durumu ve geçmiş hareketler gelir.
+          const idCol = parsed.headers.indexOf("Cari ID");
+          const meta =
+            idCol >= 0 ? parsed.exaMeta?.[parsed.rawRows[r.rowIndex - 2]?.[idCol] ?? ""] : undefined;
+          return {
+            full_name: r.full_name,
+            nickname: r.nickname || undefined,
+            phone: r.phone || undefined,
+            address: r.address || undefined,
+            note: r.note || undefined,
+            balance_kurus: r.balance_kurus,
+            credit_limit_kurus: meta?.credit_limit_kurus,
+            archived: meta?.archived,
+            customer_created_at: meta?.created_at ?? undefined,
+            history: meta && meta.history.length > 0 ? meta.history : undefined,
+          };
+        }),
         actor_user_id: activeUser.id,
         device_id: deviceId,
       });
       setMessage(
-        `Aktarım tamamlandı: ${res.created_customers} yeni cari, ${res.merged_customers} birleştirildi, ${res.skipped_rows} atlandı, ${res.ledger_entries_created} devir bakiyesi işlendi.`
+        `Aktarım tamamlandı: ${res.created_customers} yeni cari, ${res.merged_customers} birleştirildi, ${res.skipped_rows} atlandı, ${res.ledger_entries_created} defter kaydı işlendi.`
       );
       setParsed(null);
       await loadBatches();
