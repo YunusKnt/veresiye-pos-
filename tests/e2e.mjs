@@ -106,7 +106,7 @@ async function waitFor(expr, label, ms = 15000) {
 }
 // Büyük/küçük harf ve Türkçe İ/ı farkından bağımsız (CSS uppercase başlıklar için).
 const NORM = `(x)=>x.toLowerCase().replace(/ı/g,'i').replace(/i\u0307/g,'i')`;
-const bodyHas = (txt) => `document.body && (${NORM})(document.body.innerText).includes((${NORM})(${JSON.stringify(txt)}))`;
+const bodyHas = (txt) => `(!!document.body && (${NORM})(document.body.innerText).includes((${NORM})(${JSON.stringify(txt)})))`;
 const exists = (sel) => `!!document.querySelector(${JSON.stringify(sel)})`;
 async function setVal(sel, v) {
   const ok = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return false;
