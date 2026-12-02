@@ -135,8 +135,10 @@ async function step(name, fn) {
     results.push([name, false]);
     console.log("FAIL  " + name + " -> " + String(e.message).slice(0, 300));
     try {
-      const txt = String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 500);
-      console.log("      ekran metni: " + txt);
+      const txt = String(await ev("document.body.innerText")).replace(/\s+/g, " ");
+      console.log("      ekran metni (baş): " + txt.slice(0, 300));
+      console.log("      ekran metni (son): " + txt.slice(-700));
+      console.log("      odak: " + (await ev(`(()=>{const a=document.activeElement;return a?a.tagName+'#'+(a.id||'')+'.'+(a.getAttribute('placeholder')||a.innerText||'').slice(0,60):'yok'})()`)));
     } catch {}
   }
 }
@@ -210,7 +212,7 @@ await step("8c. Defterde hızlı borç: 20 + Enter → en üstte, bakiye 120,00"
   await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
   await typeText("20");
   await key(...ENTER);
-  await waitFor(`${bodyHas("120,00 ₺")} && document.querySelector('tbody tr td:nth-child(4)') && document.querySelector('tbody tr td:nth-child(4)').innerText.includes("20,00")`, "yeni borç en üstte");
+  await waitFor(`${bodyHas("120,00 ₺")} && (()=>{const tb=[...document.querySelectorAll('tbody')].pop();const td=tb&&tb.querySelector('tr td:nth-child(4)');return !!td&&td.innerText.includes("20,00");})()`, "yeni borç en üstte");
 });
 await step("8d. D ile düzenle: 20 → 30, Düzenlendi etiketi, bakiye 130,00", async () => {
   await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
