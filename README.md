@@ -45,16 +45,20 @@ npm run tauri dev
 Kurulu program açılışta GitHub Releases'teki `latest.json`'a bakar; yeni sürüm varsa üstte
 "Tek Tıkla Güncelle" çubuğu çıkar. Güncellemeden önce otomatik yedek alınır, veriler silinmez.
 
-1. Bilgisayarında (Node kuruluyken) bir kez imza anahtarı üret:
-   `npx @tauri-apps/cli signer generate -w %USERPROFILE%\.tauri\veresiye.key`
-2. Çıkan **public key**'i `src-tauri/tauri.conf.json` içinde `plugins.updater.pubkey` alanına yaz, commit et.
-3. `veresiye.key` dosyasının **içeriğini** GitHub → Settings → Secrets → Actions altına
-   `TAURI_SIGNING_PRIVATE_KEY` olarak ekle (şifre verdiysen `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` da).
-4. Yeni sürüm yayını: `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` ve `package.json` içindeki
-   sürümü yükselt (ör. 1.1.1), commit et, sonra `git tag v1.1.1 && git push origin v1.1.1`.
-   `release-updater` iş akışı imzalı kurulum dosyasını + `latest.json`'u Releases'e koyar.
+Güncellemeler için **repo herkese açık (Public) olmalı**; gizli repoda uygulama `latest.json`'u indiremez.
 
-Not: Sürüm 1.1.0 güncelleyicinin ilk geldiği sürümdür; bunu bir kez elle kurmak gerekir.
+1. İmza anahtarı üretildi; public key `src-tauri/tauri.conf.json` → `plugins.updater.pubkey` alanında.
+   Gizli anahtar ve şifresi repoda **yok**, geliştiricinin bilgisayarında saklanır (kaybolursa
+   kurulu programlar yeni güncellemeleri kabul etmez; yeniden elle kurulum gerekir).
+2. GitHub → Settings → Secrets and variables → Actions altında iki secret olmalı:
+   `TAURI_SIGNING_PRIVATE_KEY` (`veresiye.key` dosyasının içeriği) ve
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (`sifre.txt` içeriği).
+3. Yeni sürüm yayını: `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` ve `package.json` içindeki
+   sürümü yükselt (ör. 1.2.1), commit et; sonra ya `git tag v1.2.1 && git push origin v1.2.1`
+   ya da GitHub → Actions → **release-updater** → **Run workflow** → etikete `v1.2.1` yaz.
+   İş akışı imzalı kurulum dosyasını + `latest.json`'u Releases'e koyar.
+
+Not: Sürüm 1.2.0 imza anahtarlı ilk sürümdür; bunu bir kez elle kurmak gerekir, sonrası tek tık.
 Normal geliştirme derlemesi (`build-windows`) imza anahtarı istemez.
 
 ## 1 Dakikalık Otomatik Doğrulama
