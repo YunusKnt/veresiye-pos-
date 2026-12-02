@@ -48,5 +48,6 @@ jobs:
           releaseBody: "VeresiyePro güncellemesi. Kurulu program açılışta bunu otomatik önerir."
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
           args: --config src-tauri/tauri.updater.conf.json
