@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
 import pkg from "../../package.json";
@@ -54,6 +54,19 @@ export function UpdateModal({ availableUpdate, onUpdateFound, onBeforeInstall, o
   const [installing, setInstalling] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Esc her zaman pencereyi kapatır (odak nerede olursa olsun).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !installing) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, installing]);
 
   const handleCheck = async () => {
     setChecking(true);

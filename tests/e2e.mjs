@@ -104,7 +104,9 @@ async function waitFor(expr, label, ms = 15000) {
   }
   throw new Error("zaman aşımı: " + label);
 }
-const bodyHas = (txt) => `document.body && document.body.innerText.includes(${JSON.stringify(txt)})`;
+// Büyük/küçük harf ve Türkçe İ/ı farkından bağımsız (CSS uppercase başlıklar için).
+const NORM = `(x)=>x.toLowerCase().replace(/ı/g,'i').replace(/i\u0307/g,'i')`;
+const bodyHas = (txt) => `document.body && (${NORM})(document.body.innerText).includes((${NORM})(${JSON.stringify(txt)}))`;
 const exists = (sel) => `!!document.querySelector(${JSON.stringify(sel)})`;
 async function setVal(sel, v) {
   const ok = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return false;
@@ -139,7 +141,9 @@ async function step(name, fn) {
   }
 }
 async function login() {
-  await waitFor(exists('input[type="password"]'), "PIN alanı", 30000);
+  // Oturum hatırlanmışsa (yeniden açılışta) doğrudan ana ekran gelir.
+  await waitFor(`${exists('input[type="password"]')} || ${bodyHas("Yeni Müşteri")}`, "PIN alanı veya ana ekran", 30000);
+  if (await ev(bodyHas("Yeni Müşteri"))) return;
   await setVal('input[type="password"]', "1234");
   await ev(`document.querySelector('input[type="password"]').form.requestSubmit()`);
   await waitFor(bodyHas("Yeni Müşteri"), "ana ekran", 20000);
@@ -164,7 +168,7 @@ await step("3. Yeni müşteri ekle", async () => {
   await waitFor(`!${exists('input[placeholder="Örn: Ahmet Yılmaz"]')} && ${bodyHas("Test Müşteri")}`, "müşteri listede");
 });
 await step("4. Borç yaz: 145,50 ₺", async () => {
-  await clickText("Borç Ekle");
+  await clickText("^\\+ Borç$");
   await waitFor(exists('input[placeholder="Örn: 145,50"]'), "borç formu");
   await setVal('input[placeholder="Örn: 145,50"]', "145,50");
   await setVal('input[placeholder="Ekmek, süt, sigara..."]', "ekmek süt");
@@ -172,7 +176,7 @@ await step("4. Borç yaz: 145,50 ₺", async () => {
   await waitFor(`!${exists('input[placeholder="Örn: 145,50"]')} && ${bodyHas("145,50 ₺")}`, "bakiye 145,50");
 });
 await step("5. Tahsilat al: bakiye 100,00 ₺", async () => {
-  await clickText("Tahsilat Al");
+  await clickText("^- Tahsilat$");
   await waitFor(exists('input[placeholder="Örn: 500,00"]'), "tahsilat formu");
   await setVal('input[placeholder="Örn: 500,00"]', "45,50");
   await clickText("Tahsilatı Kaydet");
