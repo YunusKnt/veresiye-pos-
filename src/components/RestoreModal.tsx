@@ -3,6 +3,7 @@ import { DatabaseBackup, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-shell";
 import { api } from "../lib/api";
 import { formatDateTR, formatKurusToTL } from "../lib/format";
+import { downloadBase64File } from "../lib/exporter";
 import type {
   BackupFileInfo,
   BackupSummary,
@@ -59,6 +60,8 @@ const TABS: Tab[] = ["local", "drive", "file"];
 
 export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
   const [tab, setTab] = useState<Tab>("local");
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [local, setLocal] = useState<BackupFileInfo[]>([]);
   const [drive, setDrive] = useState<DriveBackup[]>([]);
   const [gd, setGd] = useState<GDriveStatus | null>(null);
@@ -69,6 +72,20 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [extraDir, setExtraDir] = useState("");
   const [dirMsg, setDirMsg] = useState<string | null>(null);
+
+  const handleExport = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const [name, b64] = await api.exportBackupBase64();
+      downloadBase64File(name, b64);
+      setExportMsg(`İndirildi: ${name} (İndirilenler klasörü)`);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setExporting(false);
+    }
+  };
   const rootRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const isAdmin = activeUser.role === "admin";
@@ -261,11 +278,27 @@ export function RestoreModal({ activeUser, onClose }: RestoreModalProps) {
       >
         <div className="mb-3 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-base font-bold">
-            <DatabaseBackup className="h-4 w-4 text-blue-600" /> Yedekten Geri Yükle
+            <DatabaseBackup className="h-4 w-4 text-blue-600" /> Yedekle / Geri Yükle (.db)
           </h2>
           <button type="button" onClick={onClose} aria-label="Kapat">
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40">
+          <div className="text-xs text-blue-900 dark:text-blue-200">
+            <strong>Yedekle:</strong> güncel verinin tam kopyasını (.db) istediğin yere indir — USB, Drive,
+            e-posta. Geri yüklemek için aşağıdaki <strong>Dosyadan</strong> sekmesini kullan.
+          </div>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExport()}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {exporting ? "Hazırlanıyor..." : "Güncel Yedeği İndir (.db)"}
+          </button>
+          {exportMsg && <p className="w-full text-[11px] font-semibold text-blue-800 dark:text-blue-200">{exportMsg}</p>}
         </div>
 
         {!isAdmin && (

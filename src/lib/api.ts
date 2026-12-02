@@ -31,7 +31,7 @@ export const api = {
   getDbHealth: () => invoke<DbHealthStatus>("get_db_health"),
   getSessionContext: () => invoke<SessionContext>("get_session_context"),
 
-  // Phase 3 Auth
+  // Auth
   restoreCachedSession: () => invoke<AuthSessionView | null>("restore_cached_session"),
   loginWithPassword: (input: { email_or_phone: string; password: string }) =>
     invoke<AuthSessionView>("login_with_password", { input }),
@@ -47,7 +47,7 @@ export const api = {
     pin: string;
   }) => invoke<UserSummary>("create_cashier_user", { input }),
 
-  // Phase 3 Cloud Sync
+  // Cloud Sync
   configureCloudSync: (input: {
     shop_id: string;
     supabase_url: string;
@@ -56,7 +56,7 @@ export const api = {
   getSyncStatus: (shopId: string) => invoke<SyncStatusInfo>("get_sync_status", { shopId }),
   syncNow: (shopId: string) => invoke<SyncRunResult>("sync_now", { shopId }),
 
-  // Phase 4 Migration & Reports
+  // Migration & Reports
   commitImportBatch: (input: {
     shop_id: string;
     source_filename: string;
@@ -181,6 +181,16 @@ export const api = {
     max_abs_kurus: number;
   }) => invoke<LedgerEntryRecord>("write_off_small_change", { input }),
 
+  editLedgerEntry: (input: {
+    shop_id: string;
+    target_entry_id: string;
+    new_amount_kurus: number;
+    new_note?: string;
+    payment_method?: PaymentMethod;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<LedgerEntryRecord>("edit_ledger_entry", { input }),
+
   voidLedgerEntry: (input: {
     shop_id: string;
     target_entry_id: string;
@@ -224,6 +234,7 @@ export const api = {
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
+  exportBackupBase64: () => invoke<[string, string]>("export_backup_base64"),
 };
 
 export interface ExaMovement {

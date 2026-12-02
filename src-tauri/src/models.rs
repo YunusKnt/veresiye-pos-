@@ -152,6 +152,8 @@ pub struct CustomerBalance {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub total_receivables_kurus: i64,
+    pub all_time_debt_kurus: i64,
+    pub all_time_collection_kurus: i64,
     pub today_debt_kurus: i64,
     pub today_collection_kurus: i64,
     pub overdue_customer_count: i64,
@@ -219,6 +221,17 @@ pub struct WriteOffSmallChangeInput {
     pub actor_user_id: String,
     pub device_id: String,
     pub max_abs_kurus: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditLedgerEntryInput {
+    pub shop_id: String,
+    pub target_entry_id: String,
+    pub new_amount_kurus: i64,
+    pub new_note: Option<String>,
+    pub payment_method: Option<PaymentMethod>,
+    pub actor_user_id: String,
+    pub device_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

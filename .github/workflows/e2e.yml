@@ -21,4 +21,4 @@ jobs:
         shell: pwsh
         run: |
           $env:EXE = "$PWD\src-tauri\target\release\veresiye-pos.exe"
-          node tests/diag.mjs
+          node tests/e2e.mjs

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpDown,
+  DownloadCloud,
   BarChart3,
   BookOpen,
   Cloud,
@@ -34,6 +36,8 @@ import { RestoreModal } from "./components/RestoreModal";
 import { DebtorListModal } from "./components/DebtorListModal";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { WhatsAppSummaryModal } from "./components/WhatsAppSummaryModal";
+import { UpdateModal, CURRENT_APP_VERSION } from "./components/UpdateModal";
+import { checkForAppUpdate, type AvailableUpdateInfo } from "./lib/updater";
 import type {
   AuthSessionView,
   BackupStatus,
@@ -55,7 +59,10 @@ type ActiveModal =
   | { kind: "reports" }
   | { kind: "restore" }
   | { kind: "debtors" }
-  | { kind: "wa_summary" };
+  | { kind: "wa_summary" }
+  | { kind: "update_center" };
+
+type CustomerSortKey = "last_tx_desc" | "balance_desc" | "balance_asc" | "name_asc" | "name_desc";
 
 const FILTER_TABS: Array<{ id: CustomerFilter; label: string }> = [
   { id: "aktif", label: "Aktif Cariler" },
@@ -89,6 +96,16 @@ export function App() {
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [drawerCustomerId, setDrawerCustomerId] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [sortBy, setSortBy] = useState<CustomerSortKey>(() => {
+    try {
+      return (window.localStorage.getItem("veresiye_sort") as CustomerSortKey) || "last_tx_desc";
+    } catch {
+      return "last_tx_desc";
+    }
+  });
+  const [ledgerRefreshNonce, setLedgerRefreshNonce] = useState(0);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
+  const customerRowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const [loadedQuery, setLoadedQuery] = useState("");
   const pendingOpenRef = useRef(false);
 
@@ -130,6 +147,7 @@ export function App() {
       setSyncStatus(st);
       setSummary(s);
       setCustomers(list);
+      setLedgerRefreshNonce((n) => n + 1);
       setLoadedQuery(q);
       setDrafts(d);
       setSessionCtx(ctx);
@@ -167,6 +185,61 @@ export function App() {
     [customers, drawerCustomerId]
   );
 
+  // Ana liste sıralaması: Son İşlem / Borç (çok→az, az→çok) / İsim (A→Z, Z→A)
+  const sortedCustomers = useMemo(() => {
+    const arr = [...customers];
+    arr.sort((a, b) => {
+      switch (sortBy) {
+        case "last_tx_desc": {
+          const ta = a.last_tx_at ?? "";
+          const tb = b.last_tx_at ?? "";
+          if (tb !== ta) return tb.localeCompare(ta);
+          return b.balance_kurus - a.balance_kurus;
+        }
+        case "balance_desc":
+          return b.balance_kurus - a.balance_kurus || a.full_name.localeCompare(b.full_name, "tr");
+        case "balance_asc":
+          return a.balance_kurus - b.balance_kurus || a.full_name.localeCompare(b.full_name, "tr");
+        case "name_asc":
+          return a.full_name.localeCompare(b.full_name, "tr");
+        case "name_desc":
+          return b.full_name.localeCompare(a.full_name, "tr");
+        default:
+          return 0;
+      }
+    });
+    return arr;
+  }, [customers, sortBy]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("veresiye_sort", sortBy);
+    } catch {
+      /* yok say */
+    }
+  }, [sortBy]);
+
+  // Seçili satır listede kalsın ve ↑/↓ ile gezerken görünür alana kaysın.
+  useEffect(() => {
+    setSelectedIndex((prev) => (sortedCustomers.length === 0 ? 0 : Math.min(prev, sortedCustomers.length - 1)));
+  }, [sortedCustomers.length]);
+  useEffect(() => {
+    if (!drawerCustomerId && modal.kind === "none") {
+      customerRowRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest", behavior: "auto" });
+    }
+  }, [selectedIndex, drawerCustomerId, modal.kind]);
+
+  // Güncelleme Merkezi düğmesi için sessiz açılış kontrolü (çevrimdışıysa hiçbir şey yapmaz).
+  useEffect(() => {
+    if (!authSession) return;
+    const id = window.setTimeout(() => {
+      void checkForAppUpdate().then((u) => {
+        if (u) setAvailableUpdate(u);
+      });
+    }, 10000);
+    return () => window.clearTimeout(id);
+  }, [authSession]);
+
   const closeDrawer = useCallback(() => {
     setDrawerCustomerId(null);
     setSearchQuery("");
@@ -176,15 +249,15 @@ export function App() {
   // Keep the highlighted row valid whenever the result list changes.
   useEffect(() => {
     setSelectedIndex(0);
-  }, [searchQuery, filter]);
+  }, [searchQuery, filter, sortBy]);
 
   // Enter pressed before the debounced search finished: open once the matching list arrived.
   useEffect(() => {
     if (!pendingOpenRef.current || loadedQuery !== searchQuery) return;
     pendingOpenRef.current = false;
-    const first = customers[0];
+    const first = sortedCustomers[0];
     if (first) setDrawerCustomerId(first.customer_id);
-  }, [customers, loadedQuery, searchQuery]);
+  }, [sortedCustomers, loadedQuery, searchQuery]);
 
   // Keyboard-only flow: the search box (or the drawer's amount box) always has focus.
   useEffect(() => {
@@ -365,7 +438,8 @@ export function App() {
                 {activeUser.full_name} ·{" "}
                 <span className="font-semibold">
                   {activeUser.role === "admin" ? "İşletme Sahibi" : "Kasiyer"}
-                </span>
+                </span>{" "}
+                · v{CURRENT_APP_VERSION}
               </div>
             </div>
           </div>
@@ -428,11 +502,25 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setModal({ kind: "restore" })}
+                title="Uygulamanın kendi yedeğini indir (.db) veya yedekten geri yükle"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
               >
-                Geri Yükle
+                Yedekle / Yükle (.db)
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "update_center" })}
+              title="Sürüm notları ve güncelleme"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                availableUpdate
+                  ? "border-blue-500 bg-blue-600 text-white hover:bg-blue-700"
+                  : "border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              }`}
+            >
+              <DownloadCloud className="h-3.5 w-3.5" />
+              {availableUpdate ? `Güncelle (v${availableUpdate.version})` : "Güncelleme"}
+            </button>
             <span
               className="hidden text-xs text-slate-500 lg:inline"
               title={
@@ -553,22 +641,22 @@ export function App() {
                 onKeyDown={(e) => {
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    setSelectedIndex((i) => Math.min(i + 1, Math.max(customers.length - 1, 0)));
+                    setSelectedIndex((i) => Math.min(i + 1, Math.max(sortedCustomers.length - 1, 0)));
                   } else if (e.key === "ArrowUp") {
                     e.preventDefault();
                     setSelectedIndex((i) => Math.max(i - 1, 0));
                   } else if (e.key === "Enter") {
                     e.preventDefault();
-                    if (!searchQuery.trim()) return;
                     if (loadedQuery !== searchQuery) {
                       pendingOpenRef.current = true;
                       return;
                     }
-                    const target = customers[selectedIndex] ?? customers[0];
+                    // Arama kutusu boşken de ↑/↓ ile seçilen müşteri Enter ile açılır.
+                    const target = sortedCustomers[selectedIndex] ?? sortedCustomers[0];
                     if (target) setDrawerCustomerId(target.customer_id);
                   }
                 }}
-                placeholder="Ad, lakap (örn: Köşedeki Ahmet), telefon veya adres ara... [Ctrl+K]"
+                placeholder="Ad, lakap, telefon veya adres yaz... [↑↓ listede gez · Enter: deftere gir · Esc: temizle]"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-10 pr-4 text-sm focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
@@ -613,6 +701,7 @@ export function App() {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {FILTER_TABS.map((t) => (
               <button
@@ -629,6 +718,24 @@ export function App() {
               </button>
             ))}
           </div>
+            <label className="flex items-center gap-1.5 text-xs text-slate-500">
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value as CustomerSortKey);
+                  searchInputRef.current?.focus();
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+              >
+                <option value="last_tx_desc">Son İşleme Göre (En Yeni Üstte)</option>
+                <option value="balance_desc">Borç Tutarı (Çok → Az)</option>
+                <option value="balance_asc">Borç Tutarı (Az → Çok)</option>
+                <option value="name_asc">İsme Göre (A → Z)</option>
+                <option value="name_desc">İsme Göre (Z → A)</option>
+              </select>
+            </label>
+          </div>
 
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
@@ -643,7 +750,7 @@ export function App() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {customers.length === 0 ? (
+                {sortedCustomers.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
                       Kayıt bulunamadı. <strong>F4</strong> ile ilk müşteriyi ekleyebilir veya{" "}
@@ -651,13 +758,20 @@ export function App() {
                     </td>
                   </tr>
                 ) : (
-                  customers.map((c, idx) => (
+                  sortedCustomers.map((c, idx) => (
                     <tr
                       key={c.customer_id}
-                      className={`transition hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
-                        searchQuery.trim() && idx === selectedIndex
-                          ? "bg-blue-50 dark:bg-blue-950/40"
-                          : ""
+                      ref={(el) => {
+                        customerRowRefs.current[idx] = el;
+                      }}
+                      onClick={() => {
+                        setSelectedIndex(idx);
+                        setDrawerCustomerId(c.customer_id);
+                      }}
+                      className={`cursor-pointer transition ${
+                        idx === selectedIndex
+                          ? "bg-blue-50 ring-1 ring-inset ring-blue-400 dark:bg-blue-950/50 dark:ring-blue-600"
+                          : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
                       }`}
                     >
                       <td className="py-3 pr-3">
@@ -719,18 +833,20 @@ export function App() {
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
-                            onClick={() =>
-                              setModal({ kind: "debt", customerId: c.customer_id })
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setModal({ kind: "debt", customerId: c.customer_id });
+                            }}
                             className="rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300"
                           >
                             + Borç
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setModal({ kind: "collection", customerId: c.customer_id })
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setModal({ kind: "collection", customerId: c.customer_id });
+                            }}
                             className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
                           >
                             - Tahsilat
@@ -769,6 +885,14 @@ export function App() {
         <WhatsAppSummaryModal
           shopId={sessionCtx.shop_id}
           shopName={sessionCtx.shop_name}
+          onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+      {modal.kind === "update_center" && (
+        <UpdateModal
+          availableUpdate={availableUpdate}
+          onUpdateFound={setAvailableUpdate}
+          onBeforeInstall={() => api.createManualBackup()}
           onClose={() => setModal({ kind: "none" })}
         />
       )}
@@ -861,6 +985,8 @@ export function App() {
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
           customer={drawerCustomer}
+          refreshNonce={ledgerRefreshNonce}
+          modalOpen={modal.kind !== "none"}
           onClose={closeDrawer}
           onEditCustomer={(cust) => setModal({ kind: "customer", editing: cust })}
           onQuickDebt={(cid) => setModal({ kind: "debt", customerId: cid })}

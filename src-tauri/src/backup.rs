@@ -54,6 +54,24 @@ pub fn backup_now(
     Ok(snap)
 }
 
+/// "Yedekle / Yükle" ekranındaki "Güncel yedeği indir (.db)": tutarlı bir anlık kopya alır ve
+/// dosya adı + base64 içerik döner; arayüz bunu kullanıcının seçtiği yere indirir.
+pub fn export_backup_base64(
+    conn: &Connection,
+    backup_dir: &Path,
+    mirror_dir: Option<&Path>,
+) -> AppResult<(String, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let snap = backup_now(conn, backup_dir, mirror_dir)?;
+    let bytes = std::fs::read(&snap)?;
+    let name = snap
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("veresiye_yedek.db")
+        .to_string();
+    Ok((name, STANDARD.encode(bytes)))
+}
+
 /// Her işlemden sonra güncellenen tek dosyalık "son işlem" yedeği.
 pub const LAST_OP_BACKUP_NAME: &str = "veresiye_son_islem_yedek.db";
 

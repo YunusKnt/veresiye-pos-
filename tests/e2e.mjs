@@ -117,6 +117,13 @@ async function clickText(re) {
   const ok = await ev(`(()=>{const r=new RegExp(${JSON.stringify(re)});const b=[...document.querySelectorAll('button')].find(x=>r.test(x.innerText)&&!x.disabled);if(!b)return false;b.click();return true;})()`);
   if (!ok) throw new Error("buton bulunamadı: " + re);
 }
+async function key(k, code, vk) {
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: code || k, windowsVirtualKeyCode: vk || 0, text: k.length === 1 ? k : undefined });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: code || k, windowsVirtualKeyCode: vk || 0 });
+  await sleep(250);
+}
+const ENTER = ["Enter", "Enter", 13], ESC = ["Escape", "Escape", 27], DEL = ["Delete", "Delete", 46], DOWN = ["ArrowDown", "ArrowDown", 40];
+async function typeText(t) { await cdp.send("Input.insertText", { text: t }); await sleep(200); }
 async function step(name, fn) {
   try {
     await fn();
@@ -184,6 +191,58 @@ await step("7. Limit aşımı uyarısı (1000 ₺ limit, 5000 ₺ borç)", async
   await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await sleep(500);
+});
+await step("8a. Ana sayfada Tüm Zamanlar kartları", async () => {
+  await waitFor(`${bodyHas("Tüm Zamanlar Toplam Borç")} && ${bodyHas("Tüm Zamanlar Toplam Tahsilat")}`, "tüm zamanlar kartları");
+});
+await step("8b. Boş aramada ↓ + Enter tam ekran defteri açar", async () => {
+  await setVal('input[placeholder^="Ad, lakap"]', "");
+  await ev(`document.querySelector('input[placeholder^="Ad, lakap"]').focus()`);
+  await key(...DOWN);
+  await key(...ENTER);
+  await waitFor(`${bodyHas("Tarih & Saat")} && ${bodyHas("Tüm Zamanlar Borç (T. Borç)")} && ${exists('[data-autofocus="drawer-amount"]')}`, "tam ekran defter");
+});
+await step("8c. Defterde hızlı borç: 20 + Enter → en üstte, bakiye 120,00", async () => {
+  await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
+  await typeText("20");
+  await key(...ENTER);
+  await waitFor(`${bodyHas("120,00 ₺")} && document.querySelector('tbody tr td:nth-child(4)') && document.querySelector('tbody tr td:nth-child(4)').innerText.includes("20,00")`, "yeni borç en üstte");
+});
+await step("8d. D ile düzenle: 20 → 30, Düzenlendi etiketi, bakiye 130,00", async () => {
+  await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
+  await key("d", "KeyD", 68);
+  await waitFor(bodyHas("Borç Kaydını Düzenle"), "düzenleme penceresi");
+  await ev(`(()=>{const el=document.activeElement;const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(el,'30,00');el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await clickText("Değişikliği Kaydet");
+  await waitFor(`${bodyHas("Düzenlendi")} && ${bodyHas("130,00 ₺")}`, "düzenlendi + bakiye");
+});
+await step("8e. Delete + Enter ile sil: bakiye 100,00", async () => {
+  await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
+  await key(...DEL);
+  await waitFor(bodyHas("Kaydı Sil"), "silme onayı");
+  await key(...ENTER);
+  await waitFor(`!${bodyHas("Kaydı Sil")} && ${bodyHas("100,00 ₺")}`, "silindi, bakiye 100,00");
+});
+await step("8f. Esc ile ana ekrana dönüş", async () => {
+  await waitFor(`document.activeElement && document.activeElement.dataset.autofocus === "drawer-amount"`, "tutar kutusu odakta");
+  await key(...ESC);
+  await waitFor(`!${exists('[data-autofocus="drawer-amount"]')} && ${bodyHas("Yeni Müşteri")}`, "ana ekran");
+});
+await step("8g. Sıralama: İsme Göre (Z → A)", async () => {
+  await setVal("select", "name_desc");
+  await waitFor(bodyHas("Test Müşteri"), "liste duruyor");
+  await setVal("select", "last_tx_desc");
+});
+await step("8h. Güncelleme Merkezi sürüm 1.3.0 gösterir", async () => {
+  await clickText("^Güncelle");
+  await waitFor(`${bodyHas("Uygulama Güncellemeleri")} && ${bodyHas("v1.3.0")}`, "güncelleme penceresi");
+  await key(...ESC);
+  await waitFor(`!${bodyHas("Uygulama Güncellemeleri")}`, "pencere kapandı");
+});
+await step("8i. Yedekle / Yükle: .db indirme düğmesi", async () => {
+  await clickText("Yedekle / Yükle");
+  await waitFor(bodyHas("Güncel Yedeği İndir (.db)"), "indir düğmesi");
+  await key(...ESC);
 });
 await step("8. Konsol/JS hatası yok", async () => {
   if (consoleErrors.length) throw new Error(consoleErrors.slice(0, 3).join(" | "));

@@ -13,6 +13,14 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** Base64 içeriği dosya olarak indirir (ör. uygulamanın .db yedeği). */
+export function downloadBase64File(filename: string, base64: string, mime = "application/octet-stream"): void {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  triggerDownload(new Blob([bytes], { type: mime }), filename);
+}
+
 /**
  * Downloads a sample UTF-8 BOM semicolon-delimited CSV template that opens cleanly in Turkish Excel.
  */

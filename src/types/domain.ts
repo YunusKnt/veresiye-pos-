@@ -75,6 +75,8 @@ export interface DbHealthStatus {
 
 export interface DashboardSummary {
   total_receivables_kurus: number;
+  all_time_debt_kurus: number;
+  all_time_collection_kurus: number;
   today_debt_kurus: number;
   today_collection_kurus: number;
   overdue_customer_count: number;

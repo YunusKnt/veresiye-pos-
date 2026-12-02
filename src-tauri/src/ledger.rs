@@ -7,7 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::{
     CreateCustomerInput, CustomerBalance, DashboardSummary, LedgerEntryRecord, LedgerItemRecord,
     RecordCollectionInput, RecordDebtInput, RecordOpeningBalanceInput, SessionContext,
-    UpdateCustomerInput, UserRole, UserSummary, VoidEntryInput,
+    EditLedgerEntryInput, UpdateCustomerInput, UserRole, UserSummary, VoidEntryInput,
 };
 
 fn normalize_tr(input: &str) -> String {
@@ -389,8 +389,24 @@ pub fn get_dashboard_summary(conn: &Connection, shop_id: &str) -> AppResult<Dash
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
 
+    let (all_time_debt_kurus, all_time_collection_kurus): (i64, i64) = conn.query_row(
+        "SELECT
+            COALESCE(SUM(CASE WHEN le.entry_type IN ('borc', 'devir') AND le.signed_amount_kurus > 0
+                AND NOT EXISTS(SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = le.id)
+                THEN le.signed_amount_kurus ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN le.entry_type = 'tahsilat' AND le.signed_amount_kurus < 0
+                AND NOT EXISTS(SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = le.id)
+                THEN -le.signed_amount_kurus ELSE 0 END), 0)
+         FROM ledger_entries le
+         WHERE le.shop_id = ?1",
+        params![shop_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
     Ok(DashboardSummary {
         total_receivables_kurus,
+        all_time_debt_kurus,
+        all_time_collection_kurus,
         today_debt_kurus,
         today_collection_kurus,
         overdue_customer_count,
@@ -660,6 +676,188 @@ pub fn write_off_small_change(
 
     tx.commit()?;
     get_ledger_entry(conn, &id)
+}
+
+
+/// Edits an existing debt/collection entry while preserving SQLite crash-safety & audit trail:
+/// atomically appends an internal reversal (`[DÜZENLEME]`) and inserts the updated entry
+/// tagged with `[DÜZENLENDİ]` while preserving the original transaction timestamp.
+pub fn edit_ledger_entry(
+    conn: &mut Connection,
+    input: EditLedgerEntryInput,
+) -> AppResult<LedgerEntryRecord> {
+    if input.new_amount_kurus <= 0 {
+        return Err(AppError::Validation(
+            "Yeni tutar 0 kurustan buyuk olmalidir".to_string(),
+        ));
+    }
+
+    let tx = conn.transaction()?;
+
+    let role_str: Option<String> = tx
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1 AND is_active = 1",
+            params![input.actor_user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    match role_str.as_deref().and_then(UserRole::from_str) {
+        Some(UserRole::Admin) => {}
+        Some(UserRole::Kasiyer) => {
+            return Err(AppError::Forbidden(
+                "Gecmis kayitlari yalnizca Isletme Sahibi (Admin) duzenleyebilir".to_string(),
+            ));
+        }
+        None => {
+            return Err(AppError::NotFound(
+                "Islem yapan kullanici bulunamadi".to_string(),
+            ));
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    let orig: Option<(String, String, i64, Option<String>, String, Option<String>)> = tx
+        .query_row(
+            "SELECT customer_id, entry_type, signed_amount_kurus, payment_method, created_at, import_batch_id
+             FROM ledger_entries WHERE id = ?1 AND shop_id = ?2",
+            params![input.target_entry_id, input.shop_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        )
+        .optional()?;
+
+    let (customer_id, orig_type, orig_amount, orig_pm, orig_created_at, orig_batch) = orig.ok_or_else(|| {
+        AppError::NotFound(format!(
+            "Duzenlenecek kayit bulunamadi: {}",
+            input.target_entry_id
+        ))
+    })?;
+
+    if orig_type == "iptal" || orig_type == "yuvarlama" {
+        return Err(AppError::Validation(
+            "Iptal / yuvarlama kaydi duzenlenemez".to_string(),
+        ));
+    }
+
+    let already_voided: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM ledger_entries WHERE reverses_entry_id = ?1",
+        params![input.target_entry_id],
+        |row| row.get(0),
+    )?;
+    if already_voided > 0 {
+        return Err(AppError::Conflict(
+            "Bu kayit daha once iptal edilmis veya duzenlenmis".to_string(),
+        ));
+    }
+
+    let now = now_iso8601();
+    let rev_id = new_uuid_v7();
+    tx.execute(
+        "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
+         VALUES (?1, ?2, ?3, 'iptal', ?4, NULL, '[DUZENLEME] Kayit duzenlendi', ?5, NULL, ?6, ?7, ?8)",
+        params![
+            rev_id,
+            input.shop_id,
+            customer_id,
+            -orig_amount,
+            input.target_entry_id,
+            input.actor_user_id,
+            input.device_id,
+            now
+        ],
+    )?;
+
+    let new_id = new_uuid_v7();
+    let is_credit = orig_type == "tahsilat" || orig_amount < 0;
+    let (new_type, new_signed, new_pm): (&str, i64, Option<String>) = if orig_type == "devir" {
+        // Devir (açılış/aktarım bakiyesi) türünü ve yönünü korur.
+        ("devir", if orig_amount < 0 { -input.new_amount_kurus } else { input.new_amount_kurus }, orig_pm)
+    } else if is_credit {
+        let pm = input
+            .payment_method
+            .map(|p| p.as_str().to_string())
+            .or(orig_pm)
+            .unwrap_or_else(|| "nakit".to_string());
+        ("tahsilat", -input.new_amount_kurus, Some(pm))
+    } else {
+        ("borc", input.new_amount_kurus, None)
+    };
+
+    let clean_note = input
+        .new_note
+        .unwrap_or_default()
+        .replace("[DÜZENLENDİ]", "")
+        .replace("[DUZENLENDI]", "")
+        .trim()
+        .to_string();
+    let final_note = if clean_note.is_empty() {
+        "[DÜZENLENDİ]".to_string()
+    } else {
+        format!("[DÜZENLENDİ] {}", clean_note)
+    };
+
+    tx.execute(
+        "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11)",
+        params![
+            new_id,
+            input.shop_id,
+            customer_id,
+            new_type,
+            new_signed,
+            new_pm,
+            final_note,
+            orig_batch,
+            input.actor_user_id,
+            input.device_id,
+            orig_created_at
+        ],
+    )?;
+
+    enqueue_outbox(
+        &tx,
+        &input.shop_id,
+        "ledger_entry",
+        &rev_id,
+        "append",
+        json!({
+            "id": rev_id,
+            "shop_id": input.shop_id,
+            "customer_id": customer_id,
+            "entry_type": "iptal",
+            "signed_amount_kurus": -orig_amount,
+            "reverses_entry_id": input.target_entry_id,
+            "note": "[DUZENLEME] Kayit duzenlendi",
+            "created_by": input.actor_user_id,
+            "device_id": input.device_id,
+            "created_at": now
+        }),
+        &now,
+    )?;
+
+    enqueue_outbox(
+        &tx,
+        &input.shop_id,
+        "ledger_entry",
+        &new_id,
+        "append",
+        json!({
+            "id": new_id,
+            "shop_id": input.shop_id,
+            "customer_id": customer_id,
+            "entry_type": new_type,
+            "signed_amount_kurus": new_signed,
+            "payment_method": new_pm,
+            "note": final_note,
+            "created_by": input.actor_user_id,
+            "device_id": input.device_id,
+            "created_at": orig_created_at
+        }),
+        &now,
+    )?;
+
+    tx.commit()?;
+    get_ledger_entry(conn, &new_id)
 }
 
 pub fn void_ledger_entry(

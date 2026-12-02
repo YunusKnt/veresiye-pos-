@@ -14,6 +14,7 @@ use crate::migration::{
 };
 use crate::models::{
     CreateCustomerInput, CustomerBalance, DashboardSummary, DbHealthStatus, DraftRecord,
+    EditLedgerEntryInput,
     LedgerEntryRecord, RecordCollectionInput, RecordDebtInput, RecordOpeningBalanceInput,
     SessionContext, UpdateCustomerInput, UpsertDraftInput, UserSummary, VoidEntryInput,
     WriteOffSmallChangeInput,
@@ -282,6 +283,17 @@ pub fn void_ledger_entry(
     with_snapshot!(state, conn, ledger::void_ledger_entry(&mut conn, input))
 }
 
+/// Geçmiş bir borç/tahsilatı düzenler (D tuşu): eski kayıt iptal ile ters çevrilir,
+/// yeni tutar orijinal tarihle "[DÜZENLENDİ]" etiketiyle eklenir. Yalnızca Admin.
+#[tauri::command]
+pub fn edit_ledger_entry(
+    state: State<'_, AppState>,
+    input: EditLedgerEntryInput,
+) -> AppResult<LedgerEntryRecord> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    with_snapshot!(state, conn, ledger::edit_ledger_entry(&mut conn, input))
+}
+
 #[tauri::command]
 pub fn list_customer_ledger(
     state: State<'_, AppState>,
@@ -318,6 +330,12 @@ pub fn create_manual_backup(state: State<'_, AppState>) -> AppResult<String> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let path = backup::backup_now(&conn, &state.backup_dir, state.mirror_dir.as_deref())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn export_backup_base64(state: State<'_, AppState>) -> AppResult<(String, String)> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::export_backup_base64(&conn, &state.backup_dir, state.mirror_dir.as_deref())
 }
 
 #[tauri::command]
