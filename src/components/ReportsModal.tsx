@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { BarChart3, Download, X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatDateTR, formatKurusToTL } from "../lib/format";

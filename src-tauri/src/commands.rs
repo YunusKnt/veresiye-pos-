@@ -4,16 +4,17 @@ use tauri::State;
 use crate::auth::{
     self, AuthSessionView, CreateCashierInput, LoginPasswordInput, UnlockPinInput,
 };
-use crate::backup::{self, BackupFileInfo};
+use crate::backup::{self, BackupFileInfo, BackupSettings};
 use crate::db::{verify_crash_safety_pragmas, AppState};
 use crate::drafts;
 use crate::error::{AppError, AppResult};
+use crate::exa_import::{self, ExaImportResult, ExaPreviewResult, ImportExaInput};
 use crate::ledger;
 use crate::migration::{
     self, CommitImportInput, CommitImportResult, ImportBatchRecord, RollbackImportResult,
 };
 use crate::models::{
-    CreateCustomerInput, CustomerBalance, DashboardSummary, DbHealthStatus, DraftRecord,
+    CreateCustomerInput, CustomerBalance, DashboardSummary, DbHealthStatus, DraftRecord, EditLedgerEntryInput,
     LedgerEntryRecord, RecordCollectionInput, RecordDebtInput, RecordOpeningBalanceInput,
     SessionContext, UpdateCustomerInput, UpsertDraftInput, UserSummary, VoidEntryInput,
     WriteOffSmallChangeInput,
@@ -33,7 +34,7 @@ pub fn get_session_context(state: State<'_, AppState>) -> AppResult<SessionConte
     ledger::get_session_context(&conn, &state.device_id)
 }
 
-// ---- Phase 3 Auth Commands ----
+// ---- Auth Commands ----
 #[tauri::command]
 pub fn restore_cached_session(state: State<'_, AppState>) -> AppResult<Option<AuthSessionView>> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
@@ -73,7 +74,7 @@ pub fn create_cashier_user(
     auth::create_cashier_user(&mut conn, input)
 }
 
-// ---- Phase 3 Cloud Sync Commands ----
+// ---- Cloud Sync Commands ----
 #[tauri::command]
 pub fn configure_cloud_sync(
     state: State<'_, AppState>,
@@ -94,14 +95,33 @@ pub async fn sync_now(state: State<'_, AppState>, shop_id: String) -> AppResult<
     sync::run_sync_cycle(&state.conn, &shop_id).await
 }
 
-// ---- Phase 4 Migration & Reporting Commands ----
+// ---- Migration & Reporting Commands ----
 #[tauri::command]
 pub fn commit_import_batch(
     state: State<'_, AppState>,
     input: CommitImportInput,
 ) -> AppResult<CommitImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    migration::commit_import_batch(&mut conn, input)
+    let res = migration::commit_import_batch(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
+}
+
+
+#[tauri::command]
+pub fn preview_exa_backup(filename: String, file_base64: String) -> AppResult<ExaPreviewResult> {
+    exa_import::preview_exa_backup(&filename, &file_base64)
+}
+
+#[tauri::command]
+pub fn import_exa_backup(
+    state: State<'_, AppState>,
+    input: ImportExaInput,
+) -> AppResult<ExaImportResult> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let res = exa_import::import_exa_backup(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -113,7 +133,10 @@ pub fn rollback_import_batch(
     device_id: String,
 ) -> AppResult<RollbackImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)
+    let res =
+        migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -147,7 +170,7 @@ pub fn get_period_report(
     reports::get_period_report(&conn, &shop_id, &start_date, &end_date, inactive_days)
 }
 
-// ---- Core Counter & Ledger Commands ----
+// ---- Core Counter & Ledger Commands (Each mutating tx auto-snapshots immediately!) ----
 #[tauri::command]
 pub fn get_dashboard_summary(
     state: State<'_, AppState>,
@@ -179,7 +202,9 @@ pub fn create_customer(
     input: CreateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::create_customer(&mut conn, input)
+    let res = ledger::create_customer(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -188,7 +213,9 @@ pub fn update_customer(
     input: UpdateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::update_customer(&mut conn, input)
+    let res = ledger::update_customer(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -206,7 +233,9 @@ pub fn record_debt(
     input: RecordDebtInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_debt(&mut conn, input)
+    let res = ledger::record_debt(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -215,7 +244,9 @@ pub fn record_collection(
     input: RecordCollectionInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_collection(&mut conn, input)
+    let res = ledger::record_collection(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -224,7 +255,9 @@ pub fn record_opening_balance(
     input: RecordOpeningBalanceInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::record_opening_balance(&mut conn, input)
+    let res = ledger::record_opening_balance(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -233,14 +266,27 @@ pub fn write_off_small_change(
     input: WriteOffSmallChangeInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::write_off_small_change(
+    let res = ledger::write_off_small_change(
         &mut conn,
         &input.shop_id,
         &input.customer_id,
         &input.actor_user_id,
         &input.device_id,
         input.max_abs_kurus,
-    )
+    )?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn edit_ledger_entry(
+    state: State<'_, AppState>,
+    input: EditLedgerEntryInput,
+) -> AppResult<LedgerEntryRecord> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let res = ledger::edit_ledger_entry(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -249,7 +295,9 @@ pub fn void_ledger_entry(
     input: VoidEntryInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    ledger::void_ledger_entry(&mut conn, input)
+    let res = ledger::void_ledger_entry(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -282,7 +330,7 @@ pub fn discard_draft(state: State<'_, AppState>, draft_key: String) -> AppResult
     drafts::discard_draft(&mut conn, &draft_key)
 }
 
-// ---- Phase 5 Backup & Restore Commands ----
+// ---- Backup, Mirror Folder & Restore Commands ----
 #[tauri::command]
 pub fn create_manual_backup(state: State<'_, AppState>) -> AppResult<String> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
@@ -308,4 +356,41 @@ pub fn restore_from_backup(
         &PathBuf::from(source_backup_path),
         &actor_user_id,
     )
+}
+
+#[tauri::command]
+pub fn get_backup_settings(state: State<'_, AppState>) -> AppResult<BackupSettings> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::get_backup_settings(&conn, &state.backup_dir)
+}
+
+#[tauri::command]
+pub fn save_backup_settings(
+    state: State<'_, AppState>,
+    mirror_backup_dir: String,
+    owner_whatsapp_phone: String,
+) -> AppResult<BackupSettings> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::save_backup_settings(
+        &conn,
+        &state.backup_dir,
+        &mirror_backup_dir,
+        &owner_whatsapp_phone,
+    )
+}
+
+#[tauri::command]
+pub fn export_backup_base64(state: State<'_, AppState>) -> AppResult<(String, String)> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::export_backup_base64(&conn, &state.backup_dir)
+}
+
+#[tauri::command]
+pub fn restore_from_backup_base64(
+    state: State<'_, AppState>,
+    file_base64: String,
+    actor_user_id: String,
+) -> AppResult<String> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::restore_from_backup_base64(&mut conn, &state.backup_dir, &file_base64, &actor_user_id)
 }

@@ -54,19 +54,21 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   const mapping: Record<number, TargetField> = {};
   headers.forEach((raw, idx) => {
     const h = normalizeHeader(raw);
-    if (/(ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
+    if (/(cari kodu|kod)/.test(h) && !/(unvan|ad|isim)/.test(h)) {
+      mapping[idx] = "ignore";
+    } else if (/(cari unvan|ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
       mapping[idx] = "full_name";
     } else if (/(lakap|rumuz|kisaltma)/.test(h)) {
       mapping[idx] = "nickname";
     } else if (/(telefon|tel|gsm|cep|numara)/.test(h)) {
       mapping[idx] = "phone";
-    } else if (/(adres|mahalle|daire|kat)/.test(h)) {
+    } else if (/(adres|sehir|mahalle|daire|kat)/.test(h)) {
       mapping[idx] = "address";
     } else if (/(bakiye|kalan|net)/.test(h)) {
       mapping[idx] = "balance";
-    } else if (/(borc|veresiye|tutar)/.test(h)) {
+    } else if (/(t borc|borc|veresiye|tutar)/.test(h)) {
       mapping[idx] = "debt";
-    } else if (/(alacak|tahsilat|odenen)/.test(h)) {
+    } else if (/(t alacak|alacak|tahsilat|odenen)/.test(h)) {
       mapping[idx] = "credit";
     } else if (/(not|aciklama|son islem|detay)/.test(h)) {
       mapping[idx] = "note";
@@ -77,10 +79,6 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   return mapping;
 }
 
-/**
- * Decodes CSV/TSV bytes trying strict UTF-8 first, then falling back to Windows-1254 (ISO-8859-9)
- * so Turkish characters (ğ, ü, ş, ı, İ, ö, ç) from legacy Windows apps never break.
- */
 function decodeTurkishText(buf: ArrayBuffer): { text: string; encoding: "UTF-8" | "Windows-1254" } {
   const bytes = new Uint8Array(buf);
   try {
@@ -139,6 +137,13 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
 
 export async function parseImportFile(file: File): Promise<ParsedImportFile> {
   const lower = file.name.toLowerCase();
+
+  if (lower.endsWith(".exa")) {
+    throw new Error(
+      ".exa dosyası eski Terkon Veresiye 5'in özel sıkıştırılmış yedek formatıdır (düz metin/Excel değildir). Eski Veresiye 5 programında üst araç çubuğundaki 'Excel'e Aktar' butonuna basıp .xls / .xlsx olarak dışa aktarın ve o Excel dosyasını buraya yükleyin."
+    );
+  }
+
   const buf = await file.arrayBuffer();
 
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
@@ -183,8 +188,14 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
     };
   }
 
-  // CSV / TSV
   const { text, encoding } = decodeTurkishText(buf);
+  // Guard against binary files accidentally selected as CSV
+  if (text.includes("\u0000")) {
+    throw new Error(
+      "Seçilen dosya metin/Excel formatında değil (ikili/sıkıştırılmış dosya). Lütfen eski programdan 'Excel'e Aktar' (.xlsx / .xls / .csv) ile dışa aktardığınız dosyayı seçin."
+    );
+  }
+
   const firstLine = text.split(/\r?\n/)[0] ?? "";
   const delimiter = detectDelimiter(firstLine);
   const matrix = parseDelimitedText(text, delimiter);
@@ -247,12 +258,14 @@ export function validateImportRows(
 
     let balance_kurus = 0;
     if (balanceRaw) {
-      const parsed = parseTLInputToKurus(balanceRaw);
+      // Handle Terkon Veresiye 5 format like "14.055,00 TL"
+      const cleanedBal = balanceRaw.replace(/TL/gi, "").trim();
+      const parsed = parseTLInputToKurus(cleanedBal);
       if (parsed === null) errors.push(`Geçersiz bakiye: "${balanceRaw}"`);
       else balance_kurus = parsed;
     } else if (debtRaw || creditRaw) {
-      const d = debtRaw ? parseTLInputToKurus(debtRaw) : 0;
-      const c = creditRaw ? parseTLInputToKurus(creditRaw) : 0;
+      const d = debtRaw ? parseTLInputToKurus(debtRaw.replace(/TL/gi, "").trim()) : 0;
+      const c = creditRaw ? parseTLInputToKurus(creditRaw.replace(/TL/gi, "").trim()) : 0;
       if (d === null) errors.push(`Geçersiz borç: "${debtRaw}"`);
       if (c === null) errors.push(`Geçersiz alacak: "${creditRaw}"`);
       balance_kurus = (d ?? 0) - (c ?? 0);
@@ -265,7 +278,7 @@ export function validateImportRows(
       null;
 
     return {
-      rowIndex: idx + 2, // 1-based Excel row (header is row 1)
+      rowIndex: idx + 2,
       full_name,
       nickname,
       phone,

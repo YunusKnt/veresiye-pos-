@@ -1,0 +1,51 @@
+name: VeresiyePro Windows Release & Auto-Updater
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Sürüm Etiketi (ör: v1.3.0)"
+        required: true
+        default: "v1.3.0"
+      release_notes:
+        description: "Abimin Güncelleme Ekranında Göreceği Yenilikler"
+        required: true
+        default: "- Tam ekran müşteri borç defteri (Borç / Tahsilat yan yana sütunlar)\n- D tuşu ile borç düzenleme ve Del tuşu ile güvenli silme\n- Klavye ok tuşları ve tek tık satır açma düzeltildi\n- Google Rehberden tek tıkla telefon seçici eklendi\n- Arapça WhatsApp hatırlatma ve Türkçe/Arapça PDF ekstre eklendi"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build & Publish Tauri Windows Installer + latest.json
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.event.inputs.tag_name || github.ref_name }}
+          releaseName: "VeresiyePro __VERSION__"
+          releaseBody: ${{ github.event.inputs.release_notes || 'Yeni özellikler, klavye iyileştirmeleri ve hata düzeltmeleri. Uygulama içinden tek tıkla verileriniz silinmeden güncelleyebilirsiniz.' }}
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

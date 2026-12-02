@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { X } from "lucide-react";
+import { BookUser, X } from "lucide-react";
 import { api } from "../lib/api";
 import { parseTLInputToKurus } from "../lib/format";
 import { useAutoSaveDraft } from "../hooks/useAutoSaveDraft";
+import { ContactsPickerModal } from "./ContactsPickerModal";
 import type { CustomerBalance, CustomerStatus, UserSummary } from "../types/domain";
 
 export interface CustomerDraftPayload {
@@ -61,6 +62,7 @@ export function CustomerModal({
   const [status, setStatus] = useState<CustomerStatus>(
     initialDraft?.status ?? editingCustomer?.status ?? "aktif"
   );
+  const [showContactsPicker, setShowContactsPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -143,169 +145,189 @@ export function CustomerModal({
   const isCashier = activeUser.role === "kasiyer";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <div>
-            <h2 className="text-lg font-bold">
-              {isEdit ? "Müşteri Bilgilerini Düzenle" : "Yeni Müşteri (Cari) Ekle"}
-            </h2>
-            <p className="text-xs text-slate-500">
-              Girilen bilgiler elektrik kesintisine karşı anlık taslak olarak korunur.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
-          {error && (
-            <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-              {error}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+        <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Ad Soyad *
-              </label>
-              <input
-                type="text"
-                autoFocus
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Örn: Ahmet Yılmaz"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
+              <h2 className="text-lg font-bold">
+                {isEdit ? "Müşteri Bilgilerini Düzenle" : "Yeni Müşteri (Cari) Ekle"}
+              </h2>
+              <p className="text-xs text-slate-500">
+                Girilen bilgiler elektrik kesintisine karşı anlık taslak olarak korunur.
+              </p>
             </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Lakap / Kısa Tanım
-              </label>
-              <input
-                type="text"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                placeholder="Örn: Köşedeki Ahmet Abi"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Telefon
-              </label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="05XX XXX XX XX"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Adres / Daire
-              </label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Örn: Güneş Apt. 3. Kat"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Borç Limiti (₺)
-              </label>
-              <input
-                type="text"
-                disabled={isEdit && isCashier}
-                value={creditLimitText}
-                onChange={(e) => setCreditLimitText(e.target.value)}
-                placeholder="1000,00"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums focus:border-blue-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Vade / Hatırlatma (Gün)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={dueDaysText}
-                onChange={(e) => setDueDaysText(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-
-            {isEdit && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Durum
-                </label>
-                <select
-                  disabled={isCashier}
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as CustomerStatus)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
-                >
-                  <option value="aktif">Aktif</option>
-                  <option value="kara_liste">Kara Liste</option>
-                  <option value="arsiv">Arşiv</option>
-                </select>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Not
-            </label>
-            <textarea
-              rows={2}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Örn: Maaş günü ayın 15'i öder"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              Vazgeç (Esc)
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {saving ? "Kaydediliyor..." : isEdit ? "Değişiklikleri Kaydet" : "Müşteriyi Kaydet"}
+              <X className="h-5 w-5" />
             </button>
           </div>
-        </form>
+
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+            {error && (
+              <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                {error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Ad Soyad *
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Örn: Ahmet Yılmaz"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Lakap / Kısa Tanım
+                </label>
+                <input
+                  type="text"
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  placeholder="Örn: Köşedeki Ahmet Abi"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Telefon
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="05XX XXX XX XX"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowContactsPicker(true)}
+                    title="Google Rehberden Tek Tıkla Numara Seç"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <BookUser className="h-4 w-4" /> + Rehber
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Adres / Daire
+                </label>
+                <input
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Örn: Güneş Apt. 3. Kat"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Borç Limiti (₺)
+                </label>
+                <input
+                  type="text"
+                  disabled={isEdit && isCashier}
+                  value={creditLimitText}
+                  onChange={(e) => setCreditLimitText(e.target.value)}
+                  placeholder="1000,00"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums focus:border-blue-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Vade / Hatırlatma (Gün)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={dueDaysText}
+                  onChange={(e) => setDueDaysText(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              {isEdit && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Durum
+                  </label>
+                  <select
+                    disabled={isCashier}
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as CustomerStatus)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="aktif">Aktif</option>
+                    <option value="kara_liste">Kara Liste</option>
+                    <option value="arsiv">Arşiv</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Not
+              </label>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Örn: Maaş günü ayın 15'i öder"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                Vazgeç (Esc)
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {saving ? "Kaydediliyor..." : isEdit ? "Değişiklikleri Kaydet" : "Müşteriyi Kaydet"}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
-    </div>
+
+      {showContactsPicker && (
+        <ContactsPickerModal
+          customerName={fullName || editingCustomer?.full_name}
+          onSelectPhone={(selectedPhone) => setPhone(selectedPhone)}
+          onClose={() => setShowContactsPicker(false)}
+        />
+      )}
+    </>
   );
 }

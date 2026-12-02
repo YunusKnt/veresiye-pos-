@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use rusqlite::{backup::Backup, params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,91 @@ pub struct BackupFileInfo {
     pub size_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupSettings {
+    pub local_backup_dir: String,
+    pub mirror_backup_dir: String, // e.g. Google Drive / OneDrive synced folder
+    pub owner_whatsapp_phone: String,
+    pub last_tx_backup_at: Option<String>,
+}
+
+fn get_meta(conn: &Connection, key: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM app_meta WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+fn set_meta(conn: &Connection, key: &str, value: &str) -> AppResult<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES (?1, ?2, ?3)",
+        params![key, value, now_iso8601()],
+    )?;
+    Ok(())
+}
+
+pub fn get_backup_settings(conn: &Connection, local_backup_dir: &Path) -> AppResult<BackupSettings> {
+    Ok(BackupSettings {
+        local_backup_dir: local_backup_dir.to_string_lossy().to_string(),
+        mirror_backup_dir: get_meta(conn, "mirror_backup_dir")?.unwrap_or_default(),
+        owner_whatsapp_phone: get_meta(conn, "owner_whatsapp_phone")?.unwrap_or_default(),
+        last_tx_backup_at: get_meta(conn, "last_tx_backup_at")?,
+    })
+}
+
+pub fn save_backup_settings(
+    conn: &Connection,
+    local_backup_dir: &Path,
+    mirror_backup_dir: &str,
+    owner_whatsapp_phone: &str,
+) -> AppResult<BackupSettings> {
+    let clean_dir = mirror_backup_dir.trim();
+    if !clean_dir.is_empty() {
+        std::fs::create_dir_all(clean_dir)?;
+    }
+    set_meta(conn, "mirror_backup_dir", clean_dir)?;
+    set_meta(conn, "owner_whatsapp_phone", owner_whatsapp_phone.trim())?;
+    get_backup_settings(conn, local_backup_dir)
+}
+
+/// Copies a verified snapshot to the optional Google Drive / OneDrive mirror folder.
+fn mirror_snapshot_if_configured(conn: &Connection, snapshot_path: &Path) {
+    if let Ok(Some(mirror_dir)) = get_meta(conn, "mirror_backup_dir") {
+        let trimmed = mirror_dir.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                if let Some(fname) = snapshot_path.file_name() {
+                    let _ = std::fs::copy(snapshot_path, dir.join(fname));
+                }
+                let _ = std::fs::copy(snapshot_path, dir.join("veresiye_son_yedek.db"));
+            }
+        }
+    }
+}
+
+/// Instant post-transaction auto-backup: writes an atomic WAL-safe snapshot
+/// (`veresiye_son_islem_yedek.db`) and mirrors it to Google Drive / OneDrive if configured.
+pub fn save_instant_tx_snapshot(conn: &Connection, backup_dir: &Path) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(backup_dir)?;
+    let tmp_dest = backup_dir.join("veresiye_son_islem_yedek.tmp.db");
+    let final_dest = backup_dir.join("veresiye_son_islem_yedek.db");
+    if tmp_dest.exists() {
+        let _ = std::fs::remove_file(&tmp_dest);
+    }
+    conn.execute("VACUUM INTO ?1", params![tmp_dest.to_string_lossy().to_string()])?;
+    if final_dest.exists() {
+        let _ = std::fs::remove_file(&final_dest);
+    }
+    std::fs::rename(&tmp_dest, &final_dest)?;
+    let _ = set_meta(conn, "last_tx_backup_at", &now_iso8601());
+    mirror_snapshot_if_configured(conn, &final_dest);
+    Ok(final_dest)
+}
+
 /// Creates a crash-consistent, self-contained SQLite snapshot using `VACUUM INTO`,
-/// safe to run while WAL mode is active.
+/// safe to run while WAL mode is active, and mirrors to Google Drive if configured.
 pub fn create_local_snapshot(conn: &Connection, backup_dir: &Path) -> AppResult<PathBuf> {
     std::fs::create_dir_all(backup_dir)?;
 
@@ -28,29 +112,21 @@ pub fn create_local_snapshot(conn: &Connection, backup_dir: &Path) -> AppResult<
 
     conn.execute("VACUUM INTO ?1", params![dest_str])?;
     prune_old_snapshots(backup_dir, DEFAULT_RETENTION_DAYS)?;
+    mirror_snapshot_if_configured(conn, &dest);
     Ok(dest)
 }
 
 /// Runs at most once per calendar day (UTC) and keeps rolling last 30 snapshots.
 pub fn ensure_daily_backup(conn: &Connection, backup_dir: &Path) -> AppResult<Option<PathBuf>> {
     let today = Utc::now().format("%Y-%m-%d").to_string();
-    let last_date: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_meta WHERE key = 'last_auto_backup_date'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let last_date = get_meta(conn, "last_auto_backup_date")?;
 
     if last_date.as_deref() == Some(today.as_str()) {
         return Ok(None);
     }
 
     let snap = create_local_snapshot(conn, backup_dir)?;
-    conn.execute(
-        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('last_auto_backup_date', ?1, ?2)",
-        params![today, now_iso8601()],
-    )?;
+    set_meta(conn, "last_auto_backup_date", &today)?;
     Ok(Some(snap))
 }
 
@@ -64,7 +140,9 @@ pub fn list_local_backups(backup_dir: &Path) -> AppResult<Vec<BackupFileInfo>> {
         let path = entry?.path();
         if path.is_file() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("veresiye_backup_") && name.ends_with(".db") {
+                if (name.starts_with("veresiye_backup_") || name == "veresiye_son_islem_yedek.db")
+                    && name.ends_with(".db")
+                {
                     let meta = std::fs::metadata(&path)?;
                     list.push(BackupFileInfo {
                         filename: name.to_string(),
@@ -79,10 +157,6 @@ pub fn list_local_backups(backup_dir: &Path) -> AppResult<Vec<BackupFileInfo>> {
     Ok(list)
 }
 
-/// Admin-only safe restore:
-/// 1) Verifies integrity of backup file (`PRAGMA integrity_check == ok`)
-/// 2) Takes a pre-restore safety snapshot of the current DB
-/// 3) Restores online via SQLite Backup API so active WAL handles stay consistent.
 pub fn restore_from_backup(
     conn: &mut Connection,
     backup_dir: &Path,
@@ -118,7 +192,6 @@ pub fn restore_from_backup(
         )));
     }
 
-    // Take safety snapshot before overwriting
     let pre_snap = create_local_snapshot(conn, backup_dir)?;
 
     {
@@ -129,7 +202,6 @@ pub fn restore_from_backup(
     Ok(pre_snap.to_string_lossy().to_string())
 }
 
-/// Keeps the most recent `max_files` snapshots and removes older `.db` backups.
 pub fn prune_old_snapshots(backup_dir: &Path, max_files: usize) -> AppResult<usize> {
     if !backup_dir.exists() {
         return Ok(0);
@@ -158,4 +230,44 @@ pub fn prune_old_snapshots(backup_dir: &Path, max_files: usize) -> AppResult<usi
     }
 
     Ok(removed)
+}
+
+/// Exports a fresh crash-consistent SQLite `.db` snapshot as base64 so the user
+/// can download/save it anywhere (Desktop, USB, Google Drive).
+pub fn export_backup_base64(conn: &Connection, backup_dir: &Path) -> AppResult<(String, String)> {
+    let snap_path = create_local_snapshot(conn, backup_dir)?;
+    let bytes = std::fs::read(&snap_path)?;
+    let filename = snap_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("veresiye_yedek.db")
+        .to_string();
+    Ok((filename, BASE64.encode(&bytes)))
+}
+
+/// Restores the database from an uploaded `.db` backup file (base64).
+/// Always takes a safety snapshot first, validates `PRAGMA integrity_check = ok`,
+/// and cleanly replaces the active database (zero merge conflicts — latest loaded backup wins).
+pub fn restore_from_backup_base64(
+    conn: &mut Connection,
+    backup_dir: &Path,
+    file_base64: &str,
+    actor_user_id: &str,
+) -> AppResult<String> {
+    let bytes = BASE64
+        .decode(file_base64.trim())
+        .map_err(|e| AppError::Validation(format!("Yedek dosyasi okunamadi: {}", e)))?;
+    if !bytes.starts_with(b"SQLite format 3\0") {
+        return Err(AppError::Validation(
+            "Secilen dosya gecerli bir VeresiyePro (.db) yedek dosyasi degil".to_string(),
+        ));
+    }
+    let tmp_path = std::env::temp_dir().join(format!(
+        "veresiye_restore_{}.db",
+        Utc::now().timestamp_millis()
+    ));
+    std::fs::write(&tmp_path, &bytes)?;
+    let res = restore_from_backup(conn, backup_dir, &tmp_path, actor_user_id);
+    let _ = std::fs::remove_file(&tmp_path);
+    res
 }

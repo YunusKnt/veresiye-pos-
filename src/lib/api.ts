@@ -22,11 +22,62 @@ import type {
   UserSummary,
 } from "../types/domain";
 
+export interface BackupFileInfo {
+  filename: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface BackupSettings {
+  local_backup_dir: string;
+  mirror_backup_dir: string;
+  owner_whatsapp_phone: string;
+  last_tx_backup_at: string | null;
+}
+
+
+export interface ExaPreviewCustomer {
+  full_name: string;
+  phone: string;
+  balance_kurus: number;
+  tx_count: number;
+  last_tx_date: string;
+}
+
+export interface ExaPreviewResult {
+  filename: string;
+  program_name: string;
+  shop_name: string;
+  backup_date: string;
+  backup_time: string;
+  customer_count: number;
+  debtor_count: number;
+  transaction_count: number;
+  total_receivable_kurus: number;
+  skipped_ghost_customers: number;
+  skipped_orphan_or_zero_tx: number;
+  date_min: string;
+  date_max: string;
+  sample_customers: ExaPreviewCustomer[];
+}
+
+export type ExaImportMode = "full_history" | "balances_only";
+
+export interface ExaImportResult {
+  batch: ImportBatchRecord;
+  shop_name_detected: string;
+  created_customers: number;
+  merged_customers: number;
+  skipped_customers: number;
+  ledger_entries_created: number;
+  total_receivable_kurus: number;
+}
+
 export const api = {
   getDbHealth: () => invoke<DbHealthStatus>("get_db_health"),
   getSessionContext: () => invoke<SessionContext>("get_session_context"),
 
-  // Phase 3 Auth
+  // Auth
   restoreCachedSession: () => invoke<AuthSessionView | null>("restore_cached_session"),
   loginWithPassword: (input: { email_or_phone: string; password: string }) =>
     invoke<AuthSessionView>("login_with_password", { input }),
@@ -42,7 +93,7 @@ export const api = {
     pin: string;
   }) => invoke<UserSummary>("create_cashier_user", { input }),
 
-  // Phase 3 Cloud Sync
+  // Cloud Sync
   configureCloudSync: (input: {
     shop_id: string;
     supabase_url: string;
@@ -51,7 +102,28 @@ export const api = {
   getSyncStatus: (shopId: string) => invoke<SyncStatusInfo>("get_sync_status", { shopId }),
   syncNow: (shopId: string) => invoke<SyncRunResult>("sync_now", { shopId }),
 
-  // Phase 4 Migration & Reports
+  // Backup & Google Drive Mirror Settings
+  getBackupSettings: () => invoke<BackupSettings>("get_backup_settings"),
+  saveBackupSettings: (mirrorBackupDir: string, ownerWhatsappPhone: string) =>
+    invoke<BackupSettings>("save_backup_settings", {
+      mirrorBackupDir,
+      ownerWhatsappPhone,
+    }),
+
+  // Migration & Reports
+  previewExaBackup: (filename: string, fileBase64: string) =>
+    invoke<ExaPreviewResult>("preview_exa_backup", { filename, fileBase64 }),
+
+  importExaBackup: (input: {
+    shop_id: string;
+    filename: string;
+    file_base64: string;
+    import_mode: ExaImportMode;
+    duplicate_strategy: DuplicateStrategy;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<ExaImportResult>("import_exa_backup", { input }),
+
   commitImportBatch: (input: {
     shop_id: string;
     source_filename: string;
@@ -172,6 +244,16 @@ export const api = {
     max_abs_kurus: number;
   }) => invoke<LedgerEntryRecord>("write_off_small_change", { input }),
 
+  editLedgerEntry: (input: {
+    shop_id: string;
+    target_entry_id: string;
+    new_amount_kurus: number;
+    new_note?: string;
+    payment_method?: PaymentMethod;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<LedgerEntryRecord>("edit_ledger_entry", { input }),
+
   voidLedgerEntry: (input: {
     shop_id: string;
     target_entry_id: string;
@@ -194,4 +276,10 @@ export const api = {
   listRecoverableDrafts: () => invoke<DraftRecord[]>("list_recoverable_drafts"),
   discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
   createManualBackup: () => invoke<string>("create_manual_backup"),
+  listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
+  restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
+    invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
+  exportBackupBase64: () => invoke<[string, string]>("export_backup_base64"),
+  restoreFromBackupBase64: (fileBase64: string, actorUserId: string) =>
+    invoke<string>("restore_from_backup_base64", { fileBase64, actorUserId }),
 };
