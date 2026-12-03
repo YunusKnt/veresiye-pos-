@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AuthSessionView,
-  BackupStatus,
-  BackupFileInfo,
-  BackupSummary,
-  GDriveStatus,
-  DriveBackup,
   CommitImportResult,
   CustomerBalance,
   CustomerFilter,
@@ -26,6 +21,57 @@ import type {
   SyncStatusInfo,
   UserSummary,
 } from "../types/domain";
+
+export interface BackupFileInfo {
+  filename: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface BackupSettings {
+  local_backup_dir: string;
+  mirror_backup_dir: string;
+  owner_whatsapp_phone: string;
+  last_tx_backup_at: string | null;
+}
+
+
+export interface ExaPreviewCustomer {
+  full_name: string;
+  phone: string;
+  balance_kurus: number;
+  tx_count: number;
+  last_tx_date: string;
+}
+
+export interface ExaPreviewResult {
+  filename: string;
+  program_name: string;
+  shop_name: string;
+  backup_date: string;
+  backup_time: string;
+  customer_count: number;
+  debtor_count: number;
+  transaction_count: number;
+  total_receivable_kurus: number;
+  skipped_ghost_customers: number;
+  skipped_orphan_or_zero_tx: number;
+  date_min: string;
+  date_max: string;
+  sample_customers: ExaPreviewCustomer[];
+}
+
+export type ExaImportMode = "full_history" | "balances_only";
+
+export interface ExaImportResult {
+  batch: ImportBatchRecord;
+  shop_name_detected: string;
+  created_customers: number;
+  merged_customers: number;
+  skipped_customers: number;
+  ledger_entries_created: number;
+  total_receivable_kurus: number;
+}
 
 export const api = {
   getDbHealth: () => invoke<DbHealthStatus>("get_db_health"),
@@ -56,7 +102,28 @@ export const api = {
   getSyncStatus: (shopId: string) => invoke<SyncStatusInfo>("get_sync_status", { shopId }),
   syncNow: (shopId: string) => invoke<SyncRunResult>("sync_now", { shopId }),
 
+  // Backup & Google Drive Mirror Settings
+  getBackupSettings: () => invoke<BackupSettings>("get_backup_settings"),
+  saveBackupSettings: (mirrorBackupDir: string, ownerWhatsappPhone: string) =>
+    invoke<BackupSettings>("save_backup_settings", {
+      mirrorBackupDir,
+      ownerWhatsappPhone,
+    }),
+
   // Migration & Reports
+  previewExaBackup: (filename: string, fileBase64: string) =>
+    invoke<ExaPreviewResult>("preview_exa_backup", { filename, fileBase64 }),
+
+  importExaBackup: (input: {
+    shop_id: string;
+    filename: string;
+    file_base64: string;
+    import_mode: ExaImportMode;
+    duplicate_strategy: DuplicateStrategy;
+    actor_user_id: string;
+    device_id: string;
+  }) => invoke<ExaImportResult>("import_exa_backup", { input }),
+
   commitImportBatch: (input: {
     shop_id: string;
     source_filename: string;
@@ -68,10 +135,6 @@ export const api = {
       address?: string;
       note?: string;
       balance_kurus: number;
-      credit_limit_kurus?: number;
-      archived?: boolean;
-      customer_created_at?: string;
-      history?: ExaMovement[];
     }>;
     actor_user_id: string;
     device_id: string;
@@ -213,51 +276,13 @@ export const api = {
   listRecoverableDrafts: () => invoke<DraftRecord[]>("list_recoverable_drafts"),
   discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
   createManualBackup: () => invoke<string>("create_manual_backup"),
-  getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
-  getExtraBackupDir: () => invoke<string>("get_extra_backup_dir"),
-  setExtraBackupDir: (dir: string) => invoke<void>("set_extra_backup_dir", { dir }),
-  readExaBackup: (bytes: number[]) => invoke<ExaPreview>("read_exa_backup", { bytes }),
-  getOwnerWhatsApp: () => invoke<string>("get_owner_whatsapp"),
-  setOwnerWhatsApp: (phone: string) => invoke<void>("set_owner_whatsapp", { phone }),
-  gdriveStatus: () => invoke<GDriveStatus>("gdrive_status"),
-  gdriveStartAuth: () => invoke<string>("gdrive_start_auth"),
-  gdriveFinishAuth: () => invoke<GDriveStatus>("gdrive_finish_auth"),
-  gdriveDisconnect: () => invoke<void>("gdrive_disconnect"),
-  gdriveUploadLatest: () => invoke<void>("gdrive_upload_latest"),
-  gdriveListBackups: () => invoke<DriveBackup[]>("gdrive_list_backups"),
-  gdriveDownloadBackup: (fileId: string, name: string) =>
-    invoke<string>("gdrive_download_backup", { fileId, name }),
-  restoreFromUpload: (dataB64: string, actorUserId: string) =>
-    invoke<string>("restore_from_upload", { dataB64, actorUserId }),
-  getBackupSummary: (path: string) => invoke<BackupSummary>("get_backup_summary", { path }),
-  stageUploadedBackup: (dataB64: string) => invoke<string>("stage_uploaded_backup", { dataB64 }),
+  safeFlushAndBackup: () => invoke<string>("safe_flush_and_backup"),
+  openWhatsAppTarget: (url: string, mode: "app" | "chrome") =>
+    invoke<string>("open_whatsapp_target", { url, mode }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
   restoreFromBackup: (sourceBackupPath: string, actorUserId: string) =>
     invoke<string>("restore_from_backup", { sourceBackupPath, actorUserId }),
   exportBackupBase64: () => invoke<[string, string]>("export_backup_base64"),
+  restoreFromBackupBase64: (fileBase64: string, actorUserId: string) =>
+    invoke<string>("restore_from_backup_base64", { fileBase64, actorUserId }),
 };
-
-export interface ExaMovement {
-  entry_type: "borc" | "tahsilat" | "devir";
-  signed_amount_kurus: number;
-  note: string;
-  created_at: string;
-}
-
-export interface ExaCustomerMeta {
-  archived: boolean;
-  credit_limit_kurus: number;
-  created_at: string | null;
-  history: ExaMovement[];
-}
-
-export interface ExaPreview {
-  importable_movement_count: number;
-  meta: Record<string, ExaCustomerMeta>;
-  firm_name: string;
-  backup_date: string;
-  customer_count: number;
-  movement_count: number;
-  headers: string[];
-  rows: string[][];
-}
