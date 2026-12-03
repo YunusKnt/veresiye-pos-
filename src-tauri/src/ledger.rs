@@ -716,26 +716,25 @@ pub fn edit_ledger_entry(
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    let orig: Option<(String, String, i64, Option<String>, String, Option<String>)> = tx
+    let orig: Option<(String, String, i64, Option<String>, String)> = tx
         .query_row(
-            "SELECT customer_id, entry_type, signed_amount_kurus, payment_method, created_at, import_batch_id
+            "SELECT customer_id, entry_type, signed_amount_kurus, payment_method, created_at
              FROM ledger_entries WHERE id = ?1 AND shop_id = ?2",
             params![input.target_entry_id, input.shop_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()?;
 
-    let (customer_id, orig_type, orig_amount, orig_pm, orig_created_at, orig_batch) = orig.ok_or_else(|| {
+    let (customer_id, orig_type, orig_amount, orig_pm, orig_created_at) = orig.ok_or_else(|| {
         AppError::NotFound(format!(
             "Duzenlenecek kayit bulunamadi: {}",
             input.target_entry_id
         ))
     })?;
 
-    if orig_type == "iptal" || orig_type == "yuvarlama" {
+    if orig_type == "iptal" {
         return Err(AppError::Validation(
-            "Iptal / yuvarlama kaydi duzenlenemez".to_string(),
+            "Iptal kaydi duzenlenemez".to_string(),
         ));
     }
 
@@ -769,10 +768,7 @@ pub fn edit_ledger_entry(
 
     let new_id = new_uuid_v7();
     let is_credit = orig_type == "tahsilat" || orig_amount < 0;
-    let (new_type, new_signed, new_pm): (&str, i64, Option<String>) = if orig_type == "devir" {
-        // Devir (açılış/aktarım bakiyesi) türünü ve yönünü korur.
-        ("devir", if orig_amount < 0 { -input.new_amount_kurus } else { input.new_amount_kurus }, orig_pm)
-    } else if is_credit {
+    let (new_type, new_signed, new_pm): (&str, i64, Option<String>) = if is_credit {
         let pm = input
             .payment_method
             .map(|p| p.as_str().to_string())
@@ -798,7 +794,7 @@ pub fn edit_ledger_entry(
 
     tx.execute(
         "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10)",
         params![
             new_id,
             input.shop_id,
@@ -807,7 +803,6 @@ pub fn edit_ledger_entry(
             new_signed,
             new_pm,
             final_note,
-            orig_batch,
             input.actor_user_id,
             input.device_id,
             orig_created_at
