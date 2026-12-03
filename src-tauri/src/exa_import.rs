@@ -557,7 +557,7 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
     // Update default shop name to legacy shop name (e.g. BEYBAKKAL) if still untouched
     if !parsed.shop_name.is_empty() {
         let _ = tx.execute(
-            "UPDATE shops SET name = ?1, updated_at = ?2 WHERE id = ?3 AND name = 'Varsayilan Market'",
+            "UPDATE shops SET name = ?1, updated_at = ?2 WHERE id = ?3 AND name = '__NEVER_OVERWRITE__'",
             params![parsed.shop_name, now, input.shop_id],
         );
     }
@@ -681,6 +681,12 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
     }
 
     if matches!(input.import_mode, ExaImportMode::FullHistory) {
+        let mut dup_check_stmt = tx.prepare_cached(
+            "SELECT 1 FROM ledger_entries le
+             WHERE le.customer_id = ?1 AND le.created_at = ?2 AND le.signed_amount_kurus = ?3
+               AND NOT EXISTS(SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = le.id)
+             LIMIT 1",
+        )?;
         let mut insert_stmt = tx.prepare_cached(
             "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11)",
@@ -704,6 +710,10 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
             };
 
             if ltx.borc_kurus > 0 {
+                let exists: Option<i64> = dup_check_stmt
+                    .query_row(params![customer_id, created_at, ltx.borc_kurus], |r| r.get(0))
+                    .optional()?;
+                if exists.is_none() {
                 let entry_id = new_uuid_v7();
                 insert_stmt.execute(params![
                     entry_id,
@@ -719,8 +729,13 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
                     created_at
                 ])?;
                 ledger_entries_created += 1;
+                }
             }
             if ltx.alacak_kurus > 0 {
+                let exists: Option<i64> = dup_check_stmt
+                    .query_row(params![customer_id, created_at, -ltx.alacak_kurus], |r| r.get(0))
+                    .optional()?;
+                if exists.is_none() {
                 let entry_id = new_uuid_v7();
                 insert_stmt.execute(params![
                     entry_id,
@@ -736,6 +751,7 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
                     created_at
                 ])?;
                 ledger_entries_created += 1;
+                }
             }
         }
     }

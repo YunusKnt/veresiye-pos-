@@ -439,3 +439,45 @@ pub fn open_whatsapp_target(url: String, mode: String) -> AppResult<String> {
         Ok("fallback".to_string())
     }
 }
+
+#[tauri::command]
+pub fn open_backup_folder(state: State<'_, AppState>, custom_dir: Option<String>) -> AppResult<String> {
+    let target = custom_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.backup_dir.clone());
+    let _ = std::fs::create_dir_all(&target);
+    let path_str = target.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(&path_str)
+            .spawn();
+    }
+    Ok(path_str)
+}
+
+#[tauri::command]
+pub fn detect_cloud_drive_dir() -> AppResult<Option<String>> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"G:\Drive'ım"),
+            PathBuf::from(r"G:\My Drive"),
+            PathBuf::from(r"H:\Drive'ım"),
+            PathBuf::from(r"H:\My Drive"),
+        ];
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let p = PathBuf::from(&profile);
+            candidates.push(p.join("Google Drive"));
+            candidates.push(p.join("OneDrive"));
+        }
+        for base in candidates {
+            if base.exists() && base.is_dir() {
+                let target = base.join("VeresiyePro_Yedekler");
+                return Ok(Some(target.to_string_lossy().to_string()));
+            }
+        }
+    }
+    Ok(None)
+}

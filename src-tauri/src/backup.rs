@@ -73,10 +73,14 @@ fn mirror_snapshot_if_configured(conn: &Connection, snapshot_path: &Path) {
         if !trimmed.is_empty() {
             let dir = PathBuf::from(trimmed);
             if std::fs::create_dir_all(&dir).is_ok() {
-                if let Some(fname) = snapshot_path.file_name() {
-                    let _ = std::fs::copy(snapshot_path, dir.join(fname));
-                }
+                // Always update the single live file (visible on phone Google Drive!)
                 let _ = std::fs::copy(snapshot_path, dir.join("veresiye_son_yedek.db"));
+                // Also keep 1 clean daily archive file per calendar day (never floods Drive!)
+                let day_stamp = Utc::now().format("%Y-%m-%d").to_string();
+                let _ = std::fs::copy(
+                    snapshot_path,
+                    dir.join(format!("veresiye_gunluk_{}.db", day_stamp)),
+                );
             }
         }
     }

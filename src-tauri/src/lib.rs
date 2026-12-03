@@ -43,12 +43,16 @@ pub fn run() {
                 .expect("Cokme-guvenli SQLite veritabani acilamadi");
             let (shop_id, _admin_id, device_id) = bootstrap_local_shop(
                 &mut conn,
-                "Varsayilan Market",
+                "BEY BAKKAL - SÜLEYMAN",
                 "Isletme Sahibi",
                 "admin@local",
             )
             .expect("Varsayilan isletme olusturulamadi");
 
+            let _ = conn.execute(
+                "UPDATE shops SET name = 'BEY BAKKAL - SÜLEYMAN' WHERE name IN ('Varsayilan Market', 'BEYBAKKAL', 'Varsayılan Market')",
+                [],
+            );
             let _ = backup::ensure_daily_backup(&conn, &backup_dir);
 
             app.manage(AppState {
@@ -170,6 +174,8 @@ pub fn run() {
             commands::save_backup_settings,
             commands::safe_flush_and_backup,
             commands::open_whatsapp_target,
+            commands::open_backup_folder,
+            commands::detect_cloud_drive_dir,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");
