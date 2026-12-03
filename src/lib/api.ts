@@ -22,6 +22,13 @@ import type {
   UserSummary,
 } from "../types/domain";
 
+export interface ExaCustomerMeta {
+  full_name: string;
+  phone?: string;
+  balance_kurus: number;
+  [key: string]: unknown;
+}
+
 export interface BackupFileInfo {
   filename: string;
   path: string;
@@ -285,4 +292,19 @@ export const api = {
   exportBackupBase64: () => invoke<[string, string]>("export_backup_base64"),
   restoreFromBackupBase64: (fileBase64: string, actorUserId: string) =>
     invoke<string>("restore_from_backup_base64", { fileBase64, actorUserId }),
+  // Compatibility stubs for optional legacy modals
+  gdriveStatus: (..._args: unknown[]): Promise<any> => Promise.resolve({ connected: false }),
+  gdriveListBackups: (..._args: unknown[]): Promise<any[]> => Promise.resolve([]),
+  gdriveDownloadBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  gdriveStartAuth: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  gdriveFinishAuth: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  gdriveUploadLatest: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  gdriveDisconnect: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  getExtraBackupDir: (..._args: unknown[]): Promise<string> => Promise.resolve(""),
+  setExtraBackupDir: (..._args: unknown[]): Promise<void> => Promise.resolve(),
+  getBackupSummary: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  stageUploadedBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
+  getOwnerWhatsapp: (..._args: unknown[]): Promise<string> => Promise.resolve(""),
+  setOwnerWhatsapp: (..._args: unknown[]): Promise<void> => Promise.resolve(),
+  readExaBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
 };

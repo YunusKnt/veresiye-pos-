@@ -150,3 +150,32 @@ export async function openOwnerDailyBackupWhatsApp(
     }
   }
 }
+
+export function buildDailySummaryText(
+  shopName: string,
+  summary: DashboardSummary | null,
+  customers: CustomerBalance[]
+): string {
+  const today = formatDateTR(new Date().toISOString());
+  const topLines = customers
+    .filter((c) => c.balance_kurus > 0)
+    .slice(0, 20)
+    .map((c, idx) => `${idx + 1}. ${c.full_name}: ${formatKurusToTL(c.balance_kurus)}`);
+  return [
+    `[${shopName} — GÜNLÜK VERESİYE ÖZETİ · ${today}]`,
+    `Toplam Alacak: ${formatKurusToTL(summary?.total_receivables_kurus ?? 0)}`,
+    `Bugünkü Veresiye: ${formatKurusToTL(summary?.today_debt_kurus ?? 0)}`,
+    `Bugünkü Tahsilat: ${formatKurusToTL(summary?.today_collection_kurus ?? 0)}`,
+    "",
+    ...(topLines.length > 0 ? topLines : ["Borçlu müşteri yok."]),
+  ].join("\n");
+}
+
+export async function openDailySummary(
+  shopName: string,
+  ownerPhone: string,
+  summary: DashboardSummary | null,
+  customers: CustomerBalance[]
+): Promise<boolean> {
+  return openOwnerDailyBackupWhatsApp(shopName, ownerPhone, summary, customers, "chrome");
+}
