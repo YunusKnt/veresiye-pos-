@@ -284,6 +284,9 @@ export const api = {
   discardDraft: (draftKey: string) => invoke<boolean>("discard_draft", { draftKey }),
   createManualBackup: () => invoke<string>("create_manual_backup"),
   safeFlushAndBackup: () => invoke<string>("safe_flush_and_backup"),
+  openBackupFolder: (customDir?: string) =>
+    invoke<string>("open_backup_folder", { customDir: customDir || null }),
+  detectCloudDriveDir: () => invoke<string | null>("detect_cloud_drive_dir"),
   openWhatsAppTarget: (url: string, mode: "app" | "chrome") =>
     invoke<string>("open_whatsapp_target", { url, mode }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
