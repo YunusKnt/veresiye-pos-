@@ -1,12 +1,20 @@
-import { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
-import pkg from "../../package.json";
 
-/** Sürüm package.json'dan okunur (tauri.conf.json ve Cargo.toml ile aynı tutulur). */
-export const CURRENT_APP_VERSION: string = pkg.version;
+export const CURRENT_APP_VERSION = "1.4.0";
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
+  {
+    version: "v1.4.0",
+    date: "03.12.2026",
+    items: [
+      "Müşteri sayfasına girince 'Hareketler yükleniyor' yanıp sönme / donma hatası tamamen giderildi.",
+      "Program kapatılırken (veya Güvenli Çıkış butonuna basıldığında) veritabanı otomatik diske işlenir (WAL checkpoint) ve anlık yedek alınır — yarım borç bile kaybolmaz.",
+      "WhatsApp hatırlatma butonu artık soruyor: WhatsApp Uygulaması mı, yoksa Google Chrome (WhatsApp Web) mi? (Microsoft Edge açılma sorunu çözüldü).",
+      "Tüm zamanlar borç ve tahsilat toplamları ana ekrandan gizlenip üst menüdeki özel 'İstatistikler' ekranına taşındı (en çok borç verilen ve en çok tahsilat yapan müşteri sıralamalarıyla).",
+    ],
+  },
   {
     version: "v1.3.0",
     date: "02.12.2026",
@@ -24,19 +32,17 @@ const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }>
   },
   {
     version: "v1.2.0",
-    date: "03.12.2026",
+    date: "01.12.2026",
     items: [
-      "İmzalı otomatik güncelleme: yeni sürümler program içinden tek tıkla, veriler silinmeden kurulur.",
+      "Terkon Veresiye 5 (.exa) yedek dosyalarını doğrudan okuma ve 0 karakter hatasıyla aktarma.",
     ],
   },
   {
     version: "v1.1.0",
-    date: "01.12.2026",
+    date: "30.11.2026",
     items: [
-      "Terkon Veresiye 5 (.exa) yedeğini doğrudan içe aktarma: tüm geçmiş, limit, arşiv ve orijinal tarihler.",
-      "Terkon Excel içe aktarma, Borçlu Listesi (yazdır / Excel), WhatsApp günlük özet.",
-      "Her işlemden sonra anlık yedek, 30 dakikada bir otomatik yedek, saatlik Google Drive yedeği.",
-      "Yedekten geri yükleme (bilgisayar / Google Drive / dosya) ve Veresiye 5 tarzı klavye kısayolları.",
+      "Her işlemden sonra otomatik anlık yedek + Google Drive ayna klasör desteği.",
+      "Çevrimiçi tek tıkla güncelleme altyapısı.",
     ],
   },
 ];
@@ -44,29 +50,14 @@ const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }>
 interface UpdateModalProps {
   availableUpdate: AvailableUpdateInfo | null;
   onUpdateFound: (upd: AvailableUpdateInfo | null) => void;
-  /** Kurulumdan hemen önce yedek alır; hata verirse güncelleme yine devam eder. */
-  onBeforeInstall: () => Promise<unknown>;
   onClose: () => void;
 }
 
-export function UpdateModal({ availableUpdate, onUpdateFound, onBeforeInstall, onClose }: UpdateModalProps) {
+export function UpdateModal({ availableUpdate, onUpdateFound, onClose }: UpdateModalProps) {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Esc her zaman pencereyi kapatır (odak nerede olursa olsun).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !installing) {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, installing]);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -92,11 +83,6 @@ export function UpdateModal({ availableUpdate, onUpdateFound, onBeforeInstall, o
     setInstalling(true);
     setError(null);
     try {
-      try {
-        await onBeforeInstall();
-      } catch {
-        /* yedek alınamasa da güncelleme sürer; veriler AppData'da kalır */
-      }
       await availableUpdate.install();
     } catch (err) {
       setError(`Güncelleme indirilemedi: ${String(err)}`);

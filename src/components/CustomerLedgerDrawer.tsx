@@ -16,7 +16,7 @@ import {
 import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
-import { openWhatsAppReminder, type WhatsAppLanguage } from "../lib/whatsapp";
+import { openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
 import { printCustomerStatement, type StatementLanguage } from "../lib/printer";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type {
@@ -84,23 +84,15 @@ export function CustomerLedgerDrawer({
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>("nakit");
   const [editSaving, setEditSaving] = useState(false);
 
-  // Silme onayı (Delete tuşu / Sil butonu) — uygulama içi pencere: Enter = Sil, Esc = Vazgeç
-  const [deleteTarget, setDeleteTarget] = useState<LedgerEntryRecord | null>(null);
-  const [deleteReason, setDeleteReason] = useState("");
-  const [deleteSaving, setDeleteSaving] = useState(false);
-
-  const focusQuick = useCallback(() => {
-    window.setTimeout(() => quickAmountRef.current?.focus(), 0);
-  }, []);
-
   // PDF / Statement filter & language modal
   const [showPdfOptions, setShowPdfOptions] = useState(false);
   const [pdfLang, setPdfLang] = useState<StatementLanguage>("tr");
   const [pdfStartDate, setPdfStartDate] = useState("");
   const [pdfEndDate, setPdfEndDate] = useState("");
 
-  // WhatsApp language (default: polite Syrian-neutral Arabic)
+  // WhatsApp language & target chooser (App vs Google Chrome)
   const [waLang, setWaLang] = useState<WhatsAppLanguage>("ar");
+  const [showWaChooser, setShowWaChooser] = useState(false);
 
   // Quick phone picker straight from customer header
   const [showContactsPicker, setShowContactsPicker] = useState(false);
@@ -110,14 +102,18 @@ export function CustomerLedgerDrawer({
 
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
 
+  const initialLoadedRef = useRef(false);
+
   const loadEntries = useCallback(async () => {
-    setLoading(true);
+    if (!initialLoadedRef.current) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const list = await api.listCustomerLedger(customer.customer_id);
-      // Sort newest first so newly added debt is ALWAYS at the very top immediately
       list.sort((a, b) => b.created_at.localeCompare(a.created_at));
       setEntries(list);
+      initialLoadedRef.current = true;
     } catch (err) {
       setError(String(err));
     } finally {
@@ -126,8 +122,12 @@ export function CustomerLedgerDrawer({
   }, [customer.customer_id]);
 
   useEffect(() => {
+    initialLoadedRef.current = false;
+  }, [customer.customer_id]);
+
+  useEffect(() => {
     void loadEntries();
-  }, [loadEntries, refreshNonce, customer.entry_count, customer.balance_kurus]);
+  }, [loadEntries, refreshNonce]);
 
   // Visible rows: by default hide internal reversal/deleted pairs so the ledger is crystal clean
   const visibleEntries = useMemo(() => {
@@ -182,44 +182,35 @@ export function CustomerLedgerDrawer({
   }, [activeUser.role]);
 
   const handleDeleteEntry = useCallback(
-    (entry: LedgerEntryRecord) => {
+    async (entry: LedgerEntryRecord) => {
       if (entry.is_voided || entry.entry_type === "iptal") return;
       if (activeUser.role !== "admin") {
         setError("Kayıt silme yetkisi yalnızca İşletme Sahibi (Admin) hesabındadır.");
         return;
       }
+      const amtText = formatKurusToTL(Math.abs(entry.signed_amount_kurus));
+      const label = entry.signed_amount_kurus > 0 ? "borç" : "tahsilat";
+      if (!window.confirm(`Bu ${amtText} tutarındaki ${label} kaydını silmek istediğinize emin misiniz?`)) {
+        return;
+      }
       setError(null);
-      setDeleteReason("");
-      setDeleteTarget(entry);
+      try {
+        await api.voidLedgerEntry({
+          shop_id: shopId,
+          target_entry_id: entry.id,
+          reason: "Kullanıcı tarafından silindi",
+          actor_user_id: activeUser.id,
+          device_id: deviceId,
+        });
+        setInfoMsg(`${amtText} tutarındaki kayıt silindi ve bakiye güncellendi.`);
+        await loadEntries();
+        onLedgerChanged();
+      } catch (err) {
+        setError(String(err));
+      }
     },
-    [activeUser.role]
+    [activeUser.id, activeUser.role, deviceId, loadEntries, onLedgerChanged, shopId]
   );
-
-  const confirmDelete = async () => {
-    const entry = deleteTarget;
-    if (!entry || deleteSaving) return;
-    const amtText = formatKurusToTL(Math.abs(entry.signed_amount_kurus));
-    setDeleteSaving(true);
-    setError(null);
-    try {
-      await api.voidLedgerEntry({
-        shop_id: shopId,
-        target_entry_id: entry.id,
-        reason: deleteReason.trim() || "Kullanıcı tarafından silindi",
-        actor_user_id: activeUser.id,
-        device_id: deviceId,
-      });
-      setDeleteTarget(null);
-      setInfoMsg(`${amtText} tutarındaki kayıt silindi ve bakiye güncellendi.`);
-      await loadEntries();
-      onLedgerChanged();
-      focusQuick();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setDeleteSaving(false);
-    }
-  };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -245,7 +236,6 @@ export function CustomerLedgerDrawer({
       setInfoMsg("Kayıt güncellendi ve 'Düzenlendi' olarak işaretlendi.");
       await loadEntries();
       onLedgerChanged();
-      focusQuick();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -292,7 +282,6 @@ export function CustomerLedgerDrawer({
       setSelectedRowIdx(0);
       await loadEntries();
       onLedgerChanged();
-      focusQuick();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -329,7 +318,7 @@ export function CustomerLedgerDrawer({
   // + / Insert -> Quick Debt modal | - -> Quick Collection modal
   // Backspace / Escape -> Return to main customer list
   useEffect(() => {
-    if (modalOpen || editingEntry || deleteTarget || showPdfOptions || showContactsPicker) return;
+    if (modalOpen || editingEntry || showPdfOptions || showContactsPicker || showWaChooser) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName ?? "";
@@ -370,7 +359,7 @@ export function CustomerLedgerDrawer({
         openEditForEntry(visibleEntries[selectedRowIdx]);
       } else if (e.key === "Delete" && visibleEntries[selectedRowIdx]) {
         e.preventDefault();
-        handleDeleteEntry(visibleEntries[selectedRowIdx]);
+        void handleDeleteEntry(visibleEntries[selectedRowIdx]);
       } else if (e.key === "Backspace") {
         e.preventDefault();
         onClose();
@@ -388,7 +377,6 @@ export function CustomerLedgerDrawer({
   }, [
     modalOpen,
     editingEntry,
-    deleteTarget,
     showPdfOptions,
     showContactsPicker,
     visibleEntries,
@@ -401,18 +389,21 @@ export function CustomerLedgerDrawer({
     customer.customer_id,
   ]);
 
-  // Pencereler (borç/tahsilat, düzenle, sil, PDF, rehber) kapanınca imleç tutar kutusuna döner.
-  const anyOverlay = modalOpen || !!editingEntry || !!deleteTarget || showPdfOptions || showContactsPicker;
-  useEffect(() => {
-    if (!anyOverlay) focusQuick();
-  }, [anyOverlay, focusQuick]);
-
-  const handleWhatsApp = async () => {
-    const ok = await openWhatsAppReminder(shopName, customer, waLang);
-    if (!ok) {
+  const handleWhatsApp = () => {
+    if (!customer.phone || customer.phone.replace(/\D/g, "").length < 10) {
       setError(
-        "WhatsApp hatırlatması için önce bu müşteriye telefon numarası ekleyin (+ Rehberden Seç)."
+        "WhatsApp hatırlatması için önce bu müşteriye telefon numarası ekleyin (+ Rehberden Numara Ekle)."
       );
+      return;
+    }
+    setShowWaChooser(true);
+  };
+
+  const handleLaunchWhatsApp = async (mode: WhatsAppTargetMode) => {
+    setShowWaChooser(false);
+    const ok = await openWhatsAppReminder(shopName, customer, waLang, mode);
+    if (!ok) {
+      setError("WhatsApp açılamadı; telefon numarasını kontrol edin.");
     }
   };
 
@@ -475,7 +466,7 @@ export function CustomerLedgerDrawer({
             <div className="inline-flex overflow-hidden rounded-lg border border-emerald-600">
               <button
                 type="button"
-                onClick={() => void handleWhatsApp()}
+                onClick={handleWhatsApp}
                 className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
               >
                 <MessageCircle className="h-3.5 w-3.5" /> WhatsApp ({waLang === "ar" ? "AR" : "TR"})
@@ -516,14 +507,6 @@ export function CustomerLedgerDrawer({
 
             <button
               type="button"
-              onClick={() => printCustomerStatement(shopName, customer, visibleEntries, "thermal_58")}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-            >
-              58mm Fiş
-            </button>
-
-            <button
-              type="button"
               onClick={() => onEditCustomer(customer)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
             >
@@ -538,56 +521,16 @@ export function CustomerLedgerDrawer({
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2">
           <input
             ref={quickAmountRef}
-            data-autofocus="drawer-amount"
             type="text"
             value={quickAmount}
-            autoFocus
             onChange={(e) => setQuickAmount(e.target.value)}
             onKeyDown={(e) => {
-              const empty = quickAmount.trim() === "" && quickNote.trim() === "";
-              const n = visibleEntries.length;
-              const nav = (fn: (i: number) => number) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (n > 0) setSelectedRowIdx((i) => fn(i));
-              };
               if (e.key === "Enter") {
                 e.preventDefault();
-                if (quickAmount.trim()) void handleQuickSubmit("borc");
-              } else if (e.key === "ArrowDown") nav((i) => Math.min(i + 1, n - 1));
-              else if (e.key === "ArrowUp") nav((i) => Math.max(i - 1, 0));
-              else if (e.key === "PageDown") nav((i) => Math.min(i + 10, n - 1));
-              else if (e.key === "PageUp") nav((i) => Math.max(i - 10, 0));
-              else if (e.key === "Home" && empty) nav(() => 0);
-              else if (e.key === "End" && empty) nav(() => n - 1);
-              else if (empty && (e.key === "+" || e.key === "Insert")) {
-                e.preventDefault();
-                e.stopPropagation();
-                onQuickDebt(customer.customer_id);
-              } else if (empty && e.key === "-") {
-                e.preventDefault();
-                e.stopPropagation();
-                onQuickCollection(customer.customer_id);
-              } else if (empty && (e.key === "d" || e.key === "D") && visibleEntries[selectedRowIdx]) {
-                e.preventDefault();
-                e.stopPropagation();
-                openEditForEntry(visibleEntries[selectedRowIdx]);
-              } else if (empty && e.key === "Delete" && visibleEntries[selectedRowIdx]) {
-                e.preventDefault();
-                e.stopPropagation();
-                handleDeleteEntry(visibleEntries[selectedRowIdx]);
-              } else if (empty && (e.key === "Backspace" || e.key === "Escape")) {
-                e.preventDefault();
-                e.stopPropagation();
-                onClose();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                setQuickAmount("");
-                setQuickNote("");
+                void handleQuickSubmit("borc");
               }
             }}
-            placeholder="Tutar yaz → Enter: Borç · boşken ↑↓ gez, D düzenle, Del sil, + / - , Esc geri"
+            placeholder="Hızlı tutar yaz (ör: 250) → Enter ile Borç Ekle"
             className="w-64 rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-sm font-bold tabular-nums focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
           />
           <input
@@ -597,11 +540,7 @@ export function CustomerLedgerDrawer({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                if (quickAmount.trim()) void handleQuickSubmit("borc");
-                else quickAmountRef.current?.focus();
-              } else if (e.key === "Backspace" && !quickNote) {
-                e.preventDefault();
-                quickAmountRef.current?.focus();
+                void handleQuickSubmit("borc");
               }
             }}
             placeholder="Açıklama / Not (isteğe bağlı)"
@@ -789,7 +728,7 @@ export function CustomerLedgerDrawer({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleDeleteEntry(entry);
+                                void handleDeleteEntry(entry);
                               }}
                               title="Sil (Delete tuşu)"
                               className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
@@ -865,27 +804,13 @@ export function CustomerLedgerDrawer({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setEditingEntry(null);
-                  focusQuick();
-                }}
+                onClick={() => setEditingEntry(null)}
                 className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <form
-              onSubmit={(e) => void handleSaveEdit(e)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setEditingEntry(null);
-                  focusQuick();
-                }
-              }}
-              className="space-y-4 p-5"
-            >
+            <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-4 p-5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Yeni Tutar (₺) *
@@ -930,10 +855,7 @@ export function CustomerLedgerDrawer({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                  setEditingEntry(null);
-                  focusQuick();
-                }}
+                  onClick={() => setEditingEntry(null)}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700"
                 >
                   Vazgeç
@@ -951,76 +873,9 @@ export function CustomerLedgerDrawer({
         </div>
       )}
 
-      {/* Silme Onayı (Delete / Sil) — Enter: Sil · Esc: Vazgeç */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <h3 className="text-base font-bold text-red-700 dark:text-red-400">Kaydı Sil</h3>
-              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                {formatDateAndTime(deleteTarget.created_at).date} tarihli{" "}
-                <strong>{formatKurusToTL(Math.abs(deleteTarget.signed_amount_kurus))}</strong>{" "}
-                {deleteTarget.signed_amount_kurus > 0 ? "borç" : "tahsilat"} kaydı silinecek ve bakiye
-                düzeltilecek. Silinen kayıt &quot;Silinen / Eski kayıtları göster&quot; kutusuyla yine görülebilir.
-              </p>
-            </div>
-            <div className="space-y-3 p-5">
-              <input
-                type="text"
-                autoFocus
-                value={deleteReason}
-                onChange={(e) => setDeleteReason(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void confirmDelete();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDeleteTarget(null);
-                    focusQuick();
-                  }
-                }}
-                placeholder="Silme nedeni (isteğe bağlı) — Enter: Sil · Esc: Vazgeç"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-red-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteTarget(null);
-                    focusQuick();
-                  }}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                >
-                  Vazgeç (Esc)
-                </button>
-                <button
-                  type="button"
-                  disabled={deleteSaving}
-                  onClick={() => void confirmDelete()}
-                  className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  {deleteSaving ? "Siliniyor..." : "Evet, Sil (Enter)"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* PDF / Statement Date Range & Language Modal */}
       {showPdfOptions && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              setShowPdfOptions(false);
-            }
-          }}
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
               <div className="flex items-center gap-2">
@@ -1043,7 +898,6 @@ export function CustomerLedgerDrawer({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    autoFocus
                     onClick={() => setPdfLang("tr")}
                     className={`rounded-xl border-2 px-3 py-2.5 text-xs font-bold ${
                       pdfLang === "tr"
@@ -1139,6 +993,50 @@ export function CustomerLedgerDrawer({
                   <Printer className="h-3.5 w-3.5" /> PDF Oluştur / Yazdır
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp Target Chooser Modal (Desktop App vs Google Chrome — Never Edge!) */}
+      {showWaChooser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold">WhatsApp Nasıl Açılsın?</h3>
+              <button
+                type="button"
+                onClick={() => setShowWaChooser(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-slate-500">
+              Mesaj Dili:{" "}
+              <button
+                type="button"
+                onClick={() => setWaLang((l) => (l === "ar" ? "tr" : "ar"))}
+                className="rounded bg-slate-100 px-2 py-0.5 font-bold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {waLang === "ar" ? "🇸🇾 Arapça (Varsayılan — Değiştir)" : "🇹🇷 Türkçe (Değiştir)"}
+              </button>
+            </p>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => void handleLaunchWhatsApp("app")}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-4 w-4" /> WhatsApp Masaüstü Uygulaması
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLaunchWhatsApp("chrome")}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-blue-600 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-800 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-200"
+              >
+                WhatsApp Web (Google Chrome)
+              </button>
             </div>
           </div>
         </div>
