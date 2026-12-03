@@ -1,27 +1,44 @@
-import React, { useState } from "react";
-import { Cloud, RefreshCw, UserPlus, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Cloud, FolderSync, MessageCircle, RefreshCw, UserPlus, X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatDateTR } from "../lib/format";
-import type { SyncStatusInfo, UserSummary } from "../types/domain";
+import { openOwnerDailyBackupWhatsApp } from "../lib/whatsapp";
+import type {
+  CustomerBalance,
+  DashboardSummary,
+  SyncStatusInfo,
+  UserSummary,
+} from "../types/domain";
 
 interface SyncSettingsModalProps {
   shopId: string;
+  shopName: string;
   activeUser: UserSummary;
   syncStatus: SyncStatusInfo | null;
+  summary: DashboardSummary | null;
+  customers: CustomerBalance[];
   onClose: () => void;
   onUpdated: () => void;
 }
 
 export function SyncSettingsModal({
   shopId,
+  shopName,
   activeUser,
   syncStatus,
+  summary,
+  customers,
   onClose,
   onUpdated,
 }: SyncSettingsModalProps) {
   const [supabaseUrl, setSupabaseUrl] = useState(syncStatus?.supabase_url ?? "");
   const [supabaseKey, setSupabaseKey] = useState("");
   const [syncing, setSyncing] = useState(false);
+
+  // Google Drive / OneDrive auto-mirror backup & Owner WhatsApp backup phone
+  const [mirrorDir, setMirrorDir] = useState("");
+  const [ownerPhone, setOwnerPhone] = useState("");
+  const [lastTxBackup, setLastTxBackup] = useState<string | null>(null);
 
   // Admin-only new cashier fields
   const [cashierName, setCashierName] = useState("");
@@ -31,6 +48,41 @@ export function SyncSettingsModal({
 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getBackupSettings()
+      .then((bs) => {
+        setMirrorDir(bs.mirror_backup_dir);
+        setOwnerPhone(bs.owner_whatsapp_phone);
+        setLastTxBackup(bs.last_tx_backup_at);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveBackupSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    try {
+      const saved = await api.saveBackupSettings(mirrorDir, ownerPhone);
+      setMirrorDir(saved.mirror_backup_dir);
+      setOwnerPhone(saved.owner_whatsapp_phone);
+      setMessage(
+        "Otomatik yedekleme ayarları kaydedildi. Her işlemden sonra yerel + Google Drive klasörüne otomatik yedek alınır."
+      );
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleSendWhatsAppBackup = async () => {
+    setError(null);
+    const ok = await openOwnerDailyBackupWhatsApp(shopName, ownerPhone, summary, customers);
+    if (!ok) {
+      setError("Önce geçerli bir sahip cep telefonu (05XX...) girip kaydedin.");
+    }
+  };
 
   const handleSaveCloud = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,11 +144,11 @@ export function SyncSettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Cloud className="h-5 w-5 text-blue-600" />
-            <h2 className="text-lg font-bold">Bulut Senkronizasyon &amp; Ekip</h2>
+            <h2 className="text-lg font-bold">Yedekleme, Google Drive, Bulut &amp; Ekip</h2>
           </div>
           <button
             type="button"
@@ -119,11 +171,72 @@ export function SyncSettingsModal({
             </div>
           )}
 
+          {/* Every-Transaction Auto-Backup + Google Drive Mirror + WhatsApp Phone Summary */}
+          <form
+            onSubmit={(e) => void handleSaveBackupSettings(e)}
+            className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                <FolderSync className="h-4 w-4" /> Her İşlemde Otomatik Yedek + Google Drive
+              </h3>
+              {lastTxBackup && (
+                <span className="text-[11px] text-slate-500">
+                  Son anlık yedek: {formatDateTR(lastTxBackup)}
+                </span>
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Google Drive / OneDrive Yedek Klasörü (Opsiyonel)
+              </label>
+              <input
+                type="text"
+                value={mirrorDir}
+                onChange={(e) => setMirrorDir(e.target.value)}
+                placeholder="Örn: G:\Drive'ım\VeresiyePro_Yedek"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                PC'de Google Drive kuruluysa buraya klasör yolunu yaz; her borç/tahsilatta yedek otomatik Google hesabına kopyalanır.
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                İşletme Sahibi WhatsApp Telefonu (Günlük Özet Yedek)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="tel"
+                  value={ownerPhone}
+                  onChange={(e) => setOwnerPhone(e.target.value)}
+                  placeholder="05XX XXX XX XX"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSendWhatsAppBackup()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Özet At
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 dark:bg-white dark:text-slate-900"
+            >
+              Yedekleme Ayarlarını Kaydet
+            </button>
+          </form>
+
           {/* Sync Status Summary */}
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
             <div className="text-xs">
               <div className="font-bold">
-                Durum:{" "}
+                Bulut Durumu:{" "}
                 {syncStatus?.status === "synced"
                   ? "Senkronize"
                   : syncStatus?.status === "error"

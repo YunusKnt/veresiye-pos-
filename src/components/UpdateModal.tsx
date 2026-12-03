@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
 

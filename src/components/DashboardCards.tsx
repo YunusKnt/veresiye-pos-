@@ -1,4 +1,3 @@
-import React from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Wallet } from "lucide-react";
 import { formatKurusToTL } from "../lib/format";
 import type { CustomerFilter, DashboardSummary } from "../types/domain";

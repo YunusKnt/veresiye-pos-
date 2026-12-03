@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Award, PieChart, TrendingDown, TrendingUp, Users, X } from "lucide-react";
 import { formatKurusToTL } from "../lib/format";
 import type { CustomerBalance, DashboardSummary } from "../types/domain";
