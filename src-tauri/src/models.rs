@@ -224,7 +224,6 @@ pub struct WriteOffSmallChangeInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditLedgerEntryInput {
     pub shop_id: String,
     pub target_entry_id: String,
