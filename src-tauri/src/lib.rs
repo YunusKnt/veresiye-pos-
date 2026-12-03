@@ -113,7 +113,7 @@ pub fn run() {
                     let state = backup_handle.state::<AppState>();
                     if let Ok(conn) = state.conn.lock() {
                         let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
-                    }
+                    };
                 }
             });
 
@@ -125,7 +125,7 @@ pub fn run() {
                 if let Ok(conn) = state.conn.lock() {
                     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                     let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
-                }
+                };
             }
         })
         .invoke_handler(tauri::generate_handler![
