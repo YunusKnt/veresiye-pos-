@@ -4,45 +4,23 @@ use tauri::State;
 use crate::auth::{
     self, AuthSessionView, CreateCashierInput, LoginPasswordInput, UnlockPinInput,
 };
-use crate::backup::{self, BackupFileInfo};
+use crate::backup::{self, BackupFileInfo, BackupSettings};
 use crate::db::{verify_crash_safety_pragmas, AppState};
 use crate::drafts;
 use crate::error::{AppError, AppResult};
+use crate::exa_import::{self, ExaImportResult, ExaPreviewResult, ImportExaInput};
 use crate::ledger;
 use crate::migration::{
     self, CommitImportInput, CommitImportResult, ImportBatchRecord, RollbackImportResult,
 };
 use crate::models::{
-    CreateCustomerInput, CustomerBalance, DashboardSummary, DbHealthStatus, DraftRecord,
-    EditLedgerEntryInput,
+    CreateCustomerInput, CustomerBalance, DashboardSummary, DbHealthStatus, DraftRecord, EditLedgerEntryInput,
     LedgerEntryRecord, RecordCollectionInput, RecordDebtInput, RecordOpeningBalanceInput,
     SessionContext, UpdateCustomerInput, UpsertDraftInput, UserSummary, VoidEntryInput,
     WriteOffSmallChangeInput,
 };
 use crate::reports::{self, PeriodReport};
 use crate::sync::{self, SyncConfigInput, SyncRunResult, SyncStatusInfo};
-
-
-/// Her başarılı yazma işleminden sonra "son işlem" yedeğini yeniler (hata asıl işlemi bozmaz).
-fn snapshot_after_write(state: &AppState, conn: &rusqlite::Connection) {
-    let extra = backup::extra_backup_dir(conn);
-    let _ = backup::write_last_op_backup(
-        conn,
-        &state.backup_dir,
-        state.mirror_dir.as_deref(),
-        extra.as_deref(),
-    );
-}
-
-macro_rules! with_snapshot {
-    ($state:expr, $conn:expr, $call:expr) => {{
-        let res = $call;
-        if res.is_ok() {
-            snapshot_after_write(&$state, &$conn);
-        }
-        res
-    }};
-}
 
 #[tauri::command]
 pub fn get_db_health(state: State<'_, AppState>) -> AppResult<DbHealthStatus> {
@@ -56,7 +34,7 @@ pub fn get_session_context(state: State<'_, AppState>) -> AppResult<SessionConte
     ledger::get_session_context(&conn, &state.device_id)
 }
 
-// ---- Phase 3 Auth Commands ----
+// ---- Auth Commands ----
 #[tauri::command]
 pub fn restore_cached_session(state: State<'_, AppState>) -> AppResult<Option<AuthSessionView>> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
@@ -96,7 +74,7 @@ pub fn create_cashier_user(
     auth::create_cashier_user(&mut conn, input)
 }
 
-// ---- Phase 3 Cloud Sync Commands ----
+// ---- Cloud Sync Commands ----
 #[tauri::command]
 pub fn configure_cloud_sync(
     state: State<'_, AppState>,
@@ -117,14 +95,33 @@ pub async fn sync_now(state: State<'_, AppState>, shop_id: String) -> AppResult<
     sync::run_sync_cycle(&state.conn, &shop_id).await
 }
 
-// ---- Phase 4 Migration & Reporting Commands ----
+// ---- Migration & Reporting Commands ----
 #[tauri::command]
 pub fn commit_import_batch(
     state: State<'_, AppState>,
     input: CommitImportInput,
 ) -> AppResult<CommitImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, migration::commit_import_batch(&mut conn, input))
+    let res = migration::commit_import_batch(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
+}
+
+
+#[tauri::command]
+pub fn preview_exa_backup(filename: String, file_base64: String) -> AppResult<ExaPreviewResult> {
+    exa_import::preview_exa_backup(&filename, &file_base64)
+}
+
+#[tauri::command]
+pub fn import_exa_backup(
+    state: State<'_, AppState>,
+    input: ImportExaInput,
+) -> AppResult<ExaImportResult> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let res = exa_import::import_exa_backup(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -136,11 +133,10 @@ pub fn rollback_import_batch(
     device_id: String,
 ) -> AppResult<RollbackImportResult> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(
-        state,
-        conn,
-        migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)
-    )
+    let res =
+        migration::rollback_import_batch(&mut conn, &shop_id, &batch_id, &actor_user_id, &device_id)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -174,7 +170,7 @@ pub fn get_period_report(
     reports::get_period_report(&conn, &shop_id, &start_date, &end_date, inactive_days)
 }
 
-// ---- Core Counter & Ledger Commands ----
+// ---- Core Counter & Ledger Commands (Each mutating tx auto-snapshots immediately!) ----
 #[tauri::command]
 pub fn get_dashboard_summary(
     state: State<'_, AppState>,
@@ -206,7 +202,9 @@ pub fn create_customer(
     input: CreateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::create_customer(&mut conn, input))
+    let res = ledger::create_customer(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -215,7 +213,9 @@ pub fn update_customer(
     input: UpdateCustomerInput,
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::update_customer(&mut conn, input))
+    let res = ledger::update_customer(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -233,7 +233,9 @@ pub fn record_debt(
     input: RecordDebtInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::record_debt(&mut conn, input))
+    let res = ledger::record_debt(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -242,7 +244,9 @@ pub fn record_collection(
     input: RecordCollectionInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::record_collection(&mut conn, input))
+    let res = ledger::record_collection(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -251,7 +255,9 @@ pub fn record_opening_balance(
     input: RecordOpeningBalanceInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::record_opening_balance(&mut conn, input))
+    let res = ledger::record_opening_balance(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -260,18 +266,27 @@ pub fn write_off_small_change(
     input: WriteOffSmallChangeInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(
-        state,
-        conn,
-        ledger::write_off_small_change(
-            &mut conn,
-            &input.shop_id,
-            &input.customer_id,
-            &input.actor_user_id,
-            &input.device_id,
-            input.max_abs_kurus,
-        )
-    )
+    let res = ledger::write_off_small_change(
+        &mut conn,
+        &input.shop_id,
+        &input.customer_id,
+        &input.actor_user_id,
+        &input.device_id,
+        input.max_abs_kurus,
+    )?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn edit_ledger_entry(
+    state: State<'_, AppState>,
+    input: EditLedgerEntryInput,
+) -> AppResult<LedgerEntryRecord> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let res = ledger::edit_ledger_entry(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -280,18 +295,9 @@ pub fn void_ledger_entry(
     input: VoidEntryInput,
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::void_ledger_entry(&mut conn, input))
-}
-
-/// Geçmiş bir borç/tahsilatı düzenler (D tuşu): eski kayıt iptal ile ters çevrilir,
-/// yeni tutar orijinal tarihle "[DÜZENLENDİ]" etiketiyle eklenir. Yalnızca Admin.
-#[tauri::command]
-pub fn edit_ledger_entry(
-    state: State<'_, AppState>,
-    input: EditLedgerEntryInput,
-) -> AppResult<LedgerEntryRecord> {
-    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    with_snapshot!(state, conn, ledger::edit_ledger_entry(&mut conn, input))
+    let res = ledger::void_ledger_entry(&mut conn, input)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(res)
 }
 
 #[tauri::command]
@@ -324,63 +330,17 @@ pub fn discard_draft(state: State<'_, AppState>, draft_key: String) -> AppResult
     drafts::discard_draft(&mut conn, &draft_key)
 }
 
-// ---- Phase 5 Backup & Restore Commands ----
+// ---- Backup, Mirror Folder & Restore Commands ----
 #[tauri::command]
 pub fn create_manual_backup(state: State<'_, AppState>) -> AppResult<String> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    let path = backup::backup_now(&conn, &state.backup_dir, state.mirror_dir.as_deref())?;
+    let path = backup::create_local_snapshot(&conn, &state.backup_dir)?;
     Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-pub fn export_backup_base64(state: State<'_, AppState>) -> AppResult<(String, String)> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    backup::export_backup_base64(&conn, &state.backup_dir, state.mirror_dir.as_deref())
-}
-
-#[tauri::command]
-pub fn get_backup_status(state: State<'_, AppState>) -> AppResult<backup::BackupStatus> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    backup::backup_status(&conn, &state.backup_dir, state.mirror_dir.as_deref())
-}
-
-#[tauri::command]
-pub fn get_extra_backup_dir(state: State<'_, AppState>) -> AppResult<String> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    Ok(backup::extra_backup_dir(&conn)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default())
-}
-
-#[tauri::command]
-pub fn set_extra_backup_dir(state: State<'_, AppState>, dir: String) -> AppResult<()> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    backup::set_extra_backup_dir(&conn, &dir)
-}
-
-#[tauri::command]
 pub fn list_local_backups(state: State<'_, AppState>) -> AppResult<Vec<BackupFileInfo>> {
-    let extra = {
-        let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-        backup::extra_backup_dir(&conn)
-    };
-    let mut all = backup::list_local_backups(&state.backup_dir)?;
-    if let Some(x) = extra.as_deref() {
-        for b in backup::list_local_backups(x).unwrap_or_default() {
-            if !all.iter().any(|y| y.filename == b.filename) {
-                all.push(b);
-            }
-        }
-    }
-    if let Some(m) = state.mirror_dir.as_deref() {
-        for b in backup::list_local_backups(m).unwrap_or_default() {
-            if !all.iter().any(|x| x.filename == b.filename) {
-                all.push(b);
-            }
-        }
-    }
-    all.sort_by(|a, b| b.filename.cmp(&a.filename));
-    Ok(all)
+    backup::list_local_backups(&state.backup_dir)
 }
 
 #[tauri::command]
@@ -398,142 +358,84 @@ pub fn restore_from_backup(
     )
 }
 
-
-// ---- Google Drive ----
 #[tauri::command]
-pub fn gdrive_status(state: State<'_, AppState>) -> AppResult<crate::gdrive::GDriveStatus> {
+pub fn get_backup_settings(state: State<'_, AppState>) -> AppResult<BackupSettings> {
     let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    Ok(crate::gdrive::status(&conn))
+    backup::get_backup_settings(&conn, &state.backup_dir)
 }
 
 #[tauri::command]
-pub fn gdrive_start_auth() -> AppResult<String> {
-    crate::gdrive::start_auth()
-}
-
-#[tauri::command]
-pub async fn gdrive_finish_auth(state: State<'_, AppState>) -> AppResult<crate::gdrive::GDriveStatus> {
-    let (code, verifier, port) =
-        tauri::async_runtime::spawn_blocking(crate::gdrive::wait_for_code)
-            .await
-            .map_err(|e| AppError::Validation(e.to_string()))??;
-    let (access, refresh) = crate::gdrive::exchange_code(&code, &verifier, port).await?;
-    let email = crate::gdrive::fetch_email(&access).await;
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    crate::gdrive::save_connection(&conn, &refresh, email.as_deref())?;
-    Ok(crate::gdrive::status(&conn))
-}
-
-#[tauri::command]
-pub fn gdrive_disconnect(state: State<'_, AppState>) -> AppResult<()> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    crate::gdrive::disconnect(&conn)
-}
-
-/// En yeni yerel yedeği Drive'a yükler.
-#[tauri::command]
-pub async fn gdrive_upload_latest(state: State<'_, AppState>) -> AppResult<()> {
-    let latest = backup::list_local_backups(&state.backup_dir)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| AppError::NotFound("Yedek yok".to_string()))?;
-    crate::gdrive::upload_file(&state.conn, &PathBuf::from(latest.path)).await
-}
-
-#[tauri::command]
-pub async fn gdrive_list_backups(state: State<'_, AppState>) -> AppResult<Vec<crate::gdrive::DriveBackup>> {
-    crate::gdrive::list_backups(&state.conn).await
-}
-
-/// Drive yedeğini indirir; dönen yol `restore_from_backup`'a verilir.
-#[tauri::command]
-pub async fn gdrive_download_backup(
+pub fn save_backup_settings(
     state: State<'_, AppState>,
-    file_id: String,
-    name: String,
-) -> AppResult<String> {
-    let dir = state.backup_dir.join("drive_indirilen");
-    let p = crate::gdrive::download_backup(&state.conn, &file_id, &name, &dir).await?;
-    Ok(p.to_string_lossy().to_string())
+    mirror_backup_dir: String,
+    owner_whatsapp_phone: String,
+) -> AppResult<BackupSettings> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::save_backup_settings(
+        &conn,
+        &state.backup_dir,
+        &mirror_backup_dir,
+        &owner_whatsapp_phone,
+    )
 }
 
-/// Kullanıcının seçtiği yedek dosyasından (base64) geri yükler.
 #[tauri::command]
-pub fn restore_from_upload(
+pub fn export_backup_base64(state: State<'_, AppState>) -> AppResult<(String, String)> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    backup::export_backup_base64(&conn, &state.backup_dir)
+}
+
+#[tauri::command]
+pub fn restore_from_backup_base64(
     state: State<'_, AppState>,
-    data_b64: String,
+    file_base64: String,
     actor_user_id: String,
 ) -> AppResult<String> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    let bytes = STANDARD
-        .decode(data_b64.trim())
-        .map_err(|e| AppError::Validation(format!("Dosya okunamadi: {}", e)))?;
-    if bytes.len() < 100 || &bytes[..15] != b"SQLite format 3" {
-        return Err(AppError::Validation(
-            "Bu dosya bir VeresiyePro yedegi (SQLite) degil".to_string(),
-        ));
-    }
-    let dir = state.backup_dir.join("drive_indirilen");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!(
-        "secilen_{}.db",
-        chrono::Utc::now().format("%Y%m%d_%H%M%S")
-    ));
-    std::fs::write(&path, &bytes)?;
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    backup::restore_from_backup(&mut conn, &state.backup_dir, &path, &actor_user_id)
+    backup::restore_from_backup_base64(&mut conn, &state.backup_dir, &file_base64, &actor_user_id)
 }
 
 #[tauri::command]
-pub fn get_backup_summary(path: String) -> AppResult<backup::BackupSummary> {
-    backup::summarize_backup(&PathBuf::from(path))
-}
-
-/// Seçilen dosyayı (base64) doğrular ve geçici yedek klasörüne yazar; yolunu döndürür.
-#[tauri::command]
-pub fn stage_uploaded_backup(state: State<'_, AppState>, data_b64: String) -> AppResult<String> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    let bytes = STANDARD
-        .decode(data_b64.trim())
-        .map_err(|e| AppError::Validation(format!("Dosya okunamadi: {}", e)))?;
-    if bytes.len() < 100 || &bytes[..15] != b"SQLite format 3" {
-        return Err(AppError::Validation(
-            "Bu dosya bir VeresiyePro yedegi (SQLite) degil".to_string(),
-        ));
-    }
-    let dir = state.backup_dir.join("drive_indirilen");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("secilen_{}.db", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
-    std::fs::write(&path, &bytes)?;
+pub fn safe_flush_and_backup(state: State<'_, AppState>) -> AppResult<String> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    let path = backup::save_instant_tx_snapshot(&conn, &state.backup_dir)?;
     Ok(path.to_string_lossy().to_string())
 }
 
-// ---- WhatsApp özet numarası (işletme sahibinin kendi telefonu) ----
 #[tauri::command]
-pub fn get_owner_whatsapp(state: State<'_, AppState>) -> AppResult<String> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    Ok(conn
-        .query_row(
-            "SELECT value FROM app_meta WHERE key = 'owner_whatsapp'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap_or_default())
-}
-
-#[tauri::command]
-pub fn set_owner_whatsapp(state: State<'_, AppState>, phone: String) -> AppResult<()> {
-    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
-    let now = crate::db::now_iso8601();
-    conn.execute(
-        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('owner_whatsapp', ?1, ?2)",
-        rusqlite::params![phone.trim(), now],
-    )?;
-    Ok(())
-}
-
-/// Terkon Veresiye 5 yedeğini (.exa) çözer ve müşteri/bakiye önizlemesi döndürür (veritabanına yazmaz).
-#[tauri::command]
-pub fn read_exa_backup(bytes: Vec<u8>) -> AppResult<crate::exa::ExaPreview> {
-    crate::exa::read_exa(&bytes)
+pub fn open_whatsapp_target(url: String, mode: String) -> AppResult<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        if mode == "chrome" {
+            let mut candidates = vec![
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_string(),
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe".to_string(),
+            ];
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                candidates.push(format!(r"{}\Google\Chrome\Application\chrome.exe", local_app));
+            }
+            for chrome_path in candidates {
+                if std::path::Path::new(&chrome_path).exists() {
+                    Command::new(&chrome_path)
+                        .arg(&url)
+                        .spawn()
+                        .map_err(|e| AppError::Validation(format!("Chrome acilamadi: {}", e)))?;
+                    return Ok("chrome".to_string());
+                }
+            }
+        }
+        // For "app" (whatsapp://send?...) or fallback if Chrome not installed
+        Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| AppError::Validation(format!("WhatsApp acilamadi: {}", e)))?;
+        return Ok(mode);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (url, mode);
+        Ok("fallback".to_string())
+    }
 }
