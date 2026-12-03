@@ -2,9 +2,20 @@ import { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
 
-export const CURRENT_APP_VERSION = "1.4.0";
+export const CURRENT_APP_VERSION = "1.5.0";
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
+  {
+    version: "v1.5.0",
+    date: "04.12.2026",
+    items: [
+      "Dükkan adı 'BEY BAKKAL - SÜLEYMAN' (Arapça PDF'te 'بي بقال - سليمان') olarak güncellendi.",
+      "Aynı .exa yedeği yanlışlıkla tekrar yüklenirse borçların iki katına çıkmasını engelleyen mükerrer kayıt koruması eklendi.",
+      "Yedekle / Yükle ekranına 'Yedek Klasörünü Aç' ve 'Google Drive Klasörünü Otomatik Bul' butonları eklendi (Drive'da tek güncel dosya + günlük 1 dosya tutulur, yüzlerce dosya birikmez).",
+      "Müşteri PDF ekstresi çok daha sade ve anlaşılır hale getirildi; Tümü / Son 1 Ay / 3 Ay / 5 Ay / 1 Yıl filtreleri düzeltildi ve doğrudan PDF İndir butonu eklendi.",
+      "İstatistikler ekranına 'İstatistikleri PDF İndir' özelliği eklendi.",
+    ],
+  },
   {
     version: "v1.4.0",
     date: "03.12.2026",

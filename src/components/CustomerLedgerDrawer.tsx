@@ -17,7 +17,7 @@ import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
 import { openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
-import { printCustomerStatement, type StatementLanguage } from "../lib/printer";
+import { filterEntriesByDate, printCustomerStatement, type StatementLanguage } from "../lib/printer";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type {
   CustomerBalance,
@@ -89,6 +89,7 @@ export function CustomerLedgerDrawer({
   const [pdfLang, setPdfLang] = useState<StatementLanguage>("tr");
   const [pdfStartDate, setPdfStartDate] = useState("");
   const [pdfEndDate, setPdfEndDate] = useState("");
+  const [pdfPreset, setPdfPreset] = useState<"all" | "1m" | "3m" | "5m" | "1y" | "custom">("all");
 
   // WhatsApp language & target chooser (App vs Google Chrome)
   const [waLang, setWaLang] = useState<WhatsAppLanguage>("ar");
@@ -407,18 +408,30 @@ export function CustomerLedgerDrawer({
     }
   };
 
-  const applyQuickPdfRange = (days: number | null) => {
-    if (days === null) {
+  const applyQuickPdfRange = (preset: "all" | "1m" | "3m" | "5m" | "1y") => {
+    setPdfPreset(preset);
+    if (preset === "all") {
       setPdfStartDate("");
       setPdfEndDate("");
       return;
     }
     const end = new Date();
     const start = new Date();
-    start.setDate(end.getDate() - days);
+    const months = preset === "1m" ? 1 : preset === "3m" ? 3 : preset === "5m" ? 5 : 12;
+    start.setMonth(start.getMonth() - months);
     setPdfStartDate(start.toISOString().slice(0, 10));
     setPdfEndDate(end.toISOString().slice(0, 10));
   };
+
+  const pdfFilteredCount = useMemo(
+    () =>
+      filterEntriesByDate(
+        visibleEntries,
+        pdfStartDate || undefined,
+        pdfEndDate || undefined
+      ).length,
+    [visibleEntries, pdfStartDate, pdfEndDate]
+  );
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -926,27 +939,28 @@ export function CustomerLedgerDrawer({
                   Tarih Aralığı (Boş bırakılırsa tüm kayıtlar)
                 </label>
                 <div className="mb-2 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => applyQuickPdfRange(null)}
-                    className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-200 dark:bg-slate-800"
-                  >
-                    Tümü
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyQuickPdfRange(30)}
-                    className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-200 dark:bg-slate-800"
-                  >
-                    Son 30 Gün
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyQuickPdfRange(90)}
-                    className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-200 dark:bg-slate-800"
-                  >
-                    Son 3 Ay
-                  </button>
+                  {(
+                    [
+                      ["all", "Tümü"],
+                      ["1m", "Son 1 Ay"],
+                      ["3m", "Son 3 Ay"],
+                      ["5m", "Son 5 Ay"],
+                      ["1y", "Son 1 Yıl"],
+                    ] as const
+                  ).map(([key, lbl]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => applyQuickPdfRange(key)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                        pdfPreset === key
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -954,7 +968,10 @@ export function CustomerLedgerDrawer({
                     <input
                       type="date"
                       value={pdfStartDate}
-                      onChange={(e) => setPdfStartDate(e.target.value)}
+                      onChange={(e) => {
+                        setPdfStartDate(e.target.value);
+                        setPdfPreset("custom");
+                      }}
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                     />
                   </div>
@@ -963,10 +980,16 @@ export function CustomerLedgerDrawer({
                     <input
                       type="date"
                       value={pdfEndDate}
-                      onChange={(e) => setPdfEndDate(e.target.value)}
+                      onChange={(e) => {
+                        setPdfEndDate(e.target.value);
+                        setPdfPreset("custom");
+                      }}
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                     />
                   </div>
+                </div>
+                <div className="mt-2 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                  Seçilen aralıkta <strong>{pdfFilteredCount}</strong> hareket bulundu.
                 </div>
               </div>
 
@@ -990,7 +1013,7 @@ export function CustomerLedgerDrawer({
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-xs font-bold text-white hover:bg-blue-700"
                 >
-                  <Printer className="h-3.5 w-3.5" /> PDF Oluştur / Yazdır
+                  <Printer className="h-3.5 w-3.5" /> PDF İndir (Kaydet)
                 </button>
               </div>
             </div>

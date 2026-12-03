@@ -3,9 +3,11 @@ import {
   CheckCircle2,
   DatabaseBackup,
   Download,
+  FolderOpen,
   FolderSync,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   Upload,
   X,
 } from "lucide-react";
@@ -76,7 +78,7 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
     try {
       const [filename, b64] = await api.exportBackupBase64();
       downloadBase64File(filename, b64);
-      setMessage(`Son güncel yedek indirildi: ${filename} (İsterseniz USB'ye veya Google Drive'a kopyalayın).`);
+      setMessage(`Son güncel yedek indirildi: ${filename}`);
       await loadData();
     } catch (err) {
       setError(String(err));
@@ -136,17 +138,50 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
     }
   };
 
-  const handleSaveMirror = async () => {
+  const handleSaveMirror = async (dirToSave?: string) => {
+    const target = (dirToSave ?? mirrorDir).trim();
     setBusy(true);
     setError(null);
     try {
-      const st = await api.saveBackupSettings(mirrorDir, settings?.owner_whatsapp_phone ?? "");
+      const st = await api.saveBackupSettings(target, settings?.owner_whatsapp_phone ?? "");
       setSettings(st);
-      setMessage("Google Drive / OneDrive ayna yedek klasörü kaydedildi.");
+      setMirrorDir(st.mirror_backup_dir);
+      await api.safeFlushAndBackup();
+      setMessage(
+        target
+          ? `Google Drive / Bulut klasörü bağlandı ve ilk yedek (veresiye_son_yedek.db) hemen kopyalandı!`
+          : "Ayna yedek klasörü temizlendi."
+      );
+      await loadData();
     } catch (err) {
       setError(String(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleAutoDetectDrive = async () => {
+    setError(null);
+    try {
+      const found = await api.detectCloudDriveDir();
+      if (found) {
+        setMirrorDir(found);
+        await handleSaveMirror(found);
+      } else {
+        setError(
+          "Bilgisayarda 'Google Drive Masaüstü' klasörü otomatik bulunamadı. Google Drive Masaüstü uygulamasını kurup giriş yapınca G:\\Drive'ım\\VeresiyePro_Yedekler şeklinde bağlanacaktır."
+        );
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleOpenFolder = async (customDir?: string) => {
+    try {
+      await api.openBackupFolder(customDir);
+    } catch (err) {
+      setError(String(err));
     }
   };
 
@@ -161,7 +196,7 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
             <div>
               <h2 className="text-lg font-bold">Yedekle &amp; Geri Yükle (VeresiyePro .db)</h2>
               <p className="text-xs text-slate-500">
-                Uygulamanın kendi yedek dosyası · Yüklenen yedek çakışma yapmadan doğrudan aktif veritabanı olur.
+                Her işlemden sonra otomatik kaydedilir · Yüklenen yedek çakışma yapmadan aktif olur.
               </p>
             </div>
           </div>
@@ -232,14 +267,45 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
             </div>
           </div>
 
-          {/* Google Drive / OneDrive Auto Mirror */}
-          <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-              <FolderSync className="h-4 w-4 text-blue-600" />
-              Otomatik Google Drive / OneDrive Ayna Klasörü
+          {/* Local Backup Folder Location + 1-Click Open Folder */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Bilgisayardaki Otomatik Yedek Klasörü
+                </div>
+                <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">
+                  {settings?.local_backup_dir || "%APPDATA%\\com.operator.veresiyepro\\backups"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleOpenFolder()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-amber-600" /> Klasörü Aç
+              </button>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Her borç/tahsilat kaydından sonra otomatik yedek hem bilgisayara hem bu klasöre kopyalanır.
+          </div>
+
+          {/* Google Drive / OneDrive Auto Mirror */}
+          <div className="rounded-xl border border-blue-200 p-4 dark:border-blue-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-800 dark:text-blue-300">
+                <FolderSync className="h-4 w-4 text-blue-600" />
+                Google Drive Canlı Ayna Yedek (Telefondan Görünür)
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAutoDetectDrive()}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+              >
+                <Sparkles className="h-3 w-3" /> Drive Klasörünü Otomatik Bul
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Her işlemden sonra <strong>tek bir güncel dosya</strong> (<code>veresiye_son_yedek.db</code>) ve günde 1 arşiv kopyalanır (yüzlerce dosya birikmez). Telefondaki Google Drive uygulamasından anında görürsünüz.
               {settings?.last_tx_backup_at && (
                 <> · Son otomatik yedek: <strong>{formatDateTR(settings.last_tx_backup_at)}</strong></>
               )}
@@ -249,7 +315,7 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
                 type="text"
                 value={mirrorDir}
                 onChange={(e) => setMirrorDir(e.target.value)}
-                placeholder="Örn: G:\Drive'ım\VeresiyeYedek"
+                placeholder="Örn: G:\Drive'ım\VeresiyePro_Yedekler"
                 className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
               />
               <button
@@ -260,6 +326,16 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
               >
                 Kaydet
               </button>
+              {mirrorDir.trim() && (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenFolder(mirrorDir)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700"
+                  title="Drive yedek klasörünü aç"
+                >
+                  <FolderOpen className="h-4 w-4 text-blue-600" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -271,7 +347,7 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
             {backups.length === 0 ? (
               <p className="text-xs text-slate-400">Henüz yerel yedek dosyası yok.</p>
             ) : (
-              <ul className="max-h-48 space-y-1.5 overflow-y-auto">
+              <ul className="max-h-44 space-y-1.5 overflow-y-auto">
                 {backups.slice(0, 15).map((b) => (
                   <li
                     key={b.path}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Award, PieChart, TrendingDown, TrendingUp, Users, X } from "lucide-react";
+import { Award, Download, PieChart, TrendingDown, TrendingUp, Users, X } from "lucide-react";
 import { formatKurusToTL } from "../lib/format";
+import { printStatisticsReport } from "../lib/printer";
 import type { CustomerBalance, DashboardSummary } from "../types/domain";
 
 interface StatisticsModalProps {
@@ -60,13 +61,22 @@ export function StatisticsModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => printStatisticsReport(shopName, summary, customers)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+            >
+              <Download className="h-3.5 w-3.5" /> İstatistikleri PDF İndir
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
