@@ -65,6 +65,17 @@ type CustomerSortKey =
   | "name_asc"
   | "name_desc";
 
+function normalizeTr(input: string): string {
+  return input
+    .replace(/[İIı]/g, "i")
+    .replace(/[Ğğ]/g, "g")
+    .replace(/[Üü]/g, "u")
+    .replace(/[Şş]/g, "s")
+    .replace(/[Öö]/g, "o")
+    .replace(/[Çç]/g, "c")
+    .toLowerCase();
+}
+
 const FILTER_TABS: Array<{ id: CustomerFilter; label: string }> = [
   { id: "aktif", label: "Aktif Cariler" },
   { id: "borclular", label: "Borçlular" },
@@ -120,6 +131,14 @@ export function App() {
     window.setTimeout(() => setToast(null), 3500);
   }, []);
 
+  const openCustomerPage = useCallback((customerId: string) => {
+    searchInputRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setDrawerCustomerId(customerId);
+  }, []);
+
   const focusSearchBox = useCallback(() => {
     window.setTimeout(() => {
       searchInputRef.current?.focus();
@@ -127,11 +146,11 @@ export function App() {
   }, []);
 
   const refreshData = useCallback(
-    async (shopId: string, q: string, activeFilter: CustomerFilter) => {
+    async (shopId: string, activeFilter: CustomerFilter) => {
       const [st, s, list, d] = await Promise.all([
         api.getSyncStatus(shopId),
         api.getDashboardSummary(shopId),
-        api.listCustomersWithBalances(shopId, q, activeFilter),
+        api.listCustomersWithBalances(shopId, "", activeFilter),
         api.listRecoverableDrafts(),
       ]);
       setSyncStatus(st);
@@ -142,9 +161,18 @@ export function App() {
     []
   );
 
-  // Client-side sorted customer list respecting the user's chosen rule
+  // Instant 0ms client-side search + sort (zero SQLite lag while typing!)
   const sortedCustomers = useMemo(() => {
-    const arr = [...customers];
+    const q = normalizeTr(searchQuery.trim());
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const arr = tokens.length === 0
+      ? [...customers]
+      : customers.filter((c) => {
+          const hay = normalizeTr(
+            `${c.full_name} ${c.nickname} ${c.phone} ${c.address} ${c.note}`
+          );
+          return tokens.every((tok) => hay.includes(tok));
+        });
     arr.sort((a, b) => {
       switch (sortBy) {
         case "last_tx_desc": {
@@ -166,7 +194,7 @@ export function App() {
       }
     });
     return arr;
-  }, [customers, sortBy]);
+  }, [customers, searchQuery, sortBy]);
 
   useEffect(() => {
     Promise.all([api.getSessionContext(), api.restoreCachedSession()])
@@ -174,7 +202,7 @@ export function App() {
         setSessionCtx(ctx);
         setAuthSession(cached);
         if (cached) {
-          await refreshData(ctx.shop_id, "", "aktif");
+          await refreshData(ctx.shop_id, "aktif");
         }
       })
       .catch((err) => setError(String(err)))
@@ -191,13 +219,8 @@ export function App() {
 
   useEffect(() => {
     if (!activeShopId || !activeSessionId) return;
-    const handle = window.setTimeout(() => {
-      void refreshData(activeShopId, searchQuery, filter).catch((err) =>
-        setError(String(err))
-      );
-    }, 60);
-    return () => window.clearTimeout(handle);
-  }, [activeShopId, activeSessionId, searchQuery, filter, refreshData]);
+    void refreshData(activeShopId, filter).catch((err) => setError(String(err)));
+  }, [activeShopId, activeSessionId, filter, refreshData]);
 
   // Keep selectedIndex within bounds whenever sortedCustomers changes
   useEffect(() => {
@@ -248,7 +271,7 @@ export function App() {
       if (e.key === "Enter" && sortedCustomers[selectedIndex] && (isSearchFocused || tag !== "BUTTON")) {
         if (tag !== "SELECT" && tag !== "TEXTAREA") {
           e.preventDefault();
-          setDrawerCustomerId(sortedCustomers[selectedIndex].customer_id);
+          openCustomerPage(sortedCustomers[selectedIndex].customer_id);
           return;
         }
       }
@@ -357,7 +380,7 @@ export function App() {
 
   const reloadAll = async (triggerCloudPush = false) => {
     if (!sessionCtx) return;
-    await refreshData(sessionCtx.shop_id, searchQuery, filter);
+    await refreshData(sessionCtx.shop_id, filter);
     setLedgerRefreshNonce((n) => n + 1);
     if (triggerCloudPush) {
       setLastBackupTime(stampNowHHmm());
@@ -393,7 +416,7 @@ export function App() {
         onAuthenticated={async (sess) => {
           setAuthSession(sess);
           if (sessionCtx) {
-            await refreshData(sessionCtx.shop_id, "", "aktif");
+            await refreshData(sessionCtx.shop_id, "aktif");
           }
         }}
       />
@@ -635,6 +658,21 @@ export function App() {
                   setSearchQuery(e.target.value);
                   setSelectedIndex(0);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && sortedCustomers.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSelectedIndex((i) => Math.min(i + 1, sortedCustomers.length - 1));
+                  } else if (e.key === "ArrowUp" && sortedCustomers.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSelectedIndex((i) => Math.max(i - 1, 0));
+                  } else if (e.key === "Enter" && sortedCustomers[selectedIndex]) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openCustomerPage(sortedCustomers[selectedIndex].customer_id);
+                  }
+                }}
                 placeholder="Direkt yazmaya başla (Ad, lakap, tel)... [↑↓ Listede Gez · Enter: Deftere Gir · Esc: Temizle]"
                 className="w-full rounded-xl border-2 border-blue-500/70 bg-blue-50/30 py-2.5 pl-10 pr-4 text-sm font-medium focus:border-blue-600 focus:bg-white focus:outline-none dark:border-blue-500/60 dark:bg-slate-950"
               />
@@ -755,7 +793,7 @@ export function App() {
                         }}
                         onClick={() => {
                           setSelectedIndex(idx);
-                          setDrawerCustomerId(c.customer_id);
+                          openCustomerPage(c.customer_id);
                         }}
                         className={`cursor-pointer transition ${
                           isSelected
@@ -838,7 +876,7 @@ export function App() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setDrawerCustomerId(c.customer_id);
+                                openCustomerPage(c.customer_id);
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                             >
@@ -868,6 +906,12 @@ export function App() {
             setModal({ kind: "none" });
             await reloadAll(true);
             showToast(`${saved.full_name} kaydedildi ve yedeklendi.`);
+          }}
+          onDeleted={async (deletedName) => {
+            setModal({ kind: "none" });
+            setDrawerCustomerId(null);
+            await reloadAll(true);
+            showToast(`${deletedName} kalıcı olarak silindi (güvenlik yedeği alındı).`);
           }}
         />
       )}
@@ -954,7 +998,7 @@ export function App() {
           shopName={sessionCtx.shop_name}
           summary={summary}
           customers={sortedCustomers}
-          onOpenCustomer={(cid) => setDrawerCustomerId(cid)}
+          onOpenCustomer={(cid) => openCustomerPage(cid)}
           onClose={() => setModal({ kind: "none" })}
         />
       )}
