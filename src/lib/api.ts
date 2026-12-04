@@ -33,6 +33,7 @@ export interface BackupFileInfo {
   filename: string;
   path: string;
   size_bytes: number;
+  modified_at?: string;
 }
 
 export interface BackupSettings {
@@ -220,6 +221,9 @@ export const api = {
     actor_user_id: string;
   }) => invoke<CustomerBalance>("update_customer", { input }),
 
+  deleteCustomer: (shopId: string, customerId: string, actorUserId: string) =>
+    invoke<string>("delete_customer", { shopId, customerId, actorUserId }),
+
   getCustomerBalance: (customerId: string) =>
     invoke<CustomerBalance>("get_customer_balance", { customerId }),
 
@@ -287,6 +291,7 @@ export const api = {
   openBackupFolder: (customDir?: string) =>
     invoke<string>("open_backup_folder", { customDir: customDir || null }),
   detectCloudDriveDir: () => invoke<string | null>("detect_cloud_drive_dir"),
+  openPdfFolder: () => invoke<string>("open_pdf_folder"),
   openWhatsAppTarget: (url: string, mode: "app" | "chrome") =>
     invoke<string>("open_whatsapp_target", { url, mode }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),
