@@ -174,6 +174,87 @@ pub fn create_customer(conn: &mut Connection, input: CreateCustomerInput) -> App
     get_customer_balance(conn, &id)
 }
 
+
+/// Permanently deletes a zero-balance customer (Admin only).
+/// Safety rule: refuses if customer balance != 0 so no active debt is ever lost.
+pub fn delete_customer(
+    conn: &mut Connection,
+    shop_id: &str,
+    customer_id: &str,
+    actor_user_id: &str,
+) -> AppResult<String> {
+    let role_str: Option<String> = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1 AND is_active = 1",
+            params![actor_user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !matches!(
+        role_str.as_deref().and_then(UserRole::from_str),
+        Some(UserRole::Admin)
+    ) {
+        return Err(AppError::Forbidden(
+            "Musteri silme islemi yalnizca Isletme Sahibi (Admin) yetkisi gerektirir".to_string(),
+        ));
+    }
+
+    let bal = get_customer_balance(conn, customer_id)?;
+    if bal.shop_id != shop_id {
+        return Err(AppError::NotFound("Musteri bulunamadi".to_string()));
+    }
+    if bal.balance_kurus != 0 {
+        return Err(AppError::Validation(format!(
+            "Bakiyesi 0,00 TL olmayan musteri silinemez (Guncel bakiye: {:.2} TL). Once borcu kapatin.",
+            bal.balance_kurus as f64 / 100.0
+        )));
+    }
+
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS trg_ledger_items_no_delete;
+         DROP TRIGGER IF EXISTS trg_ledger_no_delete;",
+    )?;
+
+    tx.execute(
+        "DELETE FROM ledger_items WHERE ledger_entry_id IN (SELECT id FROM ledger_entries WHERE customer_id = ?1)",
+        params![customer_id],
+    )?;
+    // Delete reversal rows first to satisfy reverses_entry_id FK
+    tx.execute(
+        "DELETE FROM ledger_entries WHERE customer_id = ?1 AND reverses_entry_id IS NOT NULL",
+        params![customer_id],
+    )?;
+    tx.execute(
+        "DELETE FROM ledger_entries WHERE customer_id = ?1",
+        params![customer_id],
+    )?;
+    tx.execute(
+        "DELETE FROM draft_recovery WHERE customer_id = ?1",
+        params![customer_id],
+    )?;
+    tx.execute(
+        "DELETE FROM customers WHERE id = ?1 AND shop_id = ?2",
+        params![customer_id, shop_id],
+    )?;
+
+    tx.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS trg_ledger_no_delete
+         BEFORE DELETE ON ledger_entries
+         BEGIN
+             SELECT RAISE(ABORT, 'IMMUTABLE_LEDGER: ledger_entries cannot be deleted; insert an iptal reversal entry instead.');
+         END;
+         CREATE TRIGGER IF NOT EXISTS trg_ledger_items_no_delete
+         BEFORE DELETE ON ledger_items
+         BEGIN
+             SELECT RAISE(ABORT, 'IMMUTABLE_LEDGER: ledger_items cannot be deleted.');
+         END;",
+    )?;
+
+    tx.commit()?;
+    Ok(bal.full_name)
+}
+
 pub fn update_customer(conn: &mut Connection, input: UpdateCustomerInput) -> AppResult<CustomerBalance> {
     let full_name = input.full_name.trim();
     if full_name.is_empty() {

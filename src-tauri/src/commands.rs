@@ -219,6 +219,20 @@ pub fn update_customer(
 }
 
 #[tauri::command]
+pub fn delete_customer(
+    state: State<'_, AppState>,
+    shop_id: String,
+    customer_id: String,
+    actor_user_id: String,
+) -> AppResult<String> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    let _ = backup::create_local_snapshot(&conn, &state.backup_dir);
+    let deleted_name = ledger::delete_customer(&mut conn, &shop_id, &customer_id, &actor_user_id)?;
+    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    Ok(deleted_name)
+}
+
+#[tauri::command]
 pub fn get_customer_balance(
     state: State<'_, AppState>,
     customer_id: String,
@@ -480,4 +494,30 @@ pub fn detect_cloud_drive_dir() -> AppResult<Option<String>> {
         }
     }
     Ok(None)
+}
+
+#[tauri::command]
+pub fn open_pdf_folder() -> AppResult<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."));
+        let docs = base.join("Documents");
+        let target = if docs.exists() {
+            docs.join("VeresiyePro_PDFler")
+        } else {
+            base.join("VeresiyePro_PDFler")
+        };
+        let _ = std::fs::create_dir_all(&target);
+        let path_str = target.to_string_lossy().to_string();
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(&path_str)
+            .spawn();
+        return Ok(path_str);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok("Documents/VeresiyePro_PDFler".to_string())
+    }
 }

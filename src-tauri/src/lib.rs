@@ -154,6 +154,7 @@ pub fn run() {
             commands::list_customers_with_balances,
             commands::create_customer,
             commands::update_customer,
+            commands::delete_customer,
             commands::get_customer_balance,
             commands::record_debt,
             commands::record_collection,
@@ -176,6 +177,7 @@ pub fn run() {
             commands::open_whatsapp_target,
             commands::open_backup_folder,
             commands::detect_cloud_drive_dir,
+            commands::open_pdf_folder,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

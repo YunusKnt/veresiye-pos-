@@ -16,6 +16,7 @@ pub struct BackupFileInfo {
     pub filename: String,
     pub path: String,
     pub size_bytes: u64,
+    pub modified_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,10 +97,21 @@ pub fn save_instant_tx_snapshot(conn: &Connection, backup_dir: &Path) -> AppResu
         let _ = std::fs::remove_file(&tmp_dest);
     }
     conn.execute("VACUUM INTO ?1", params![tmp_dest.to_string_lossy().to_string()])?;
-    if final_dest.exists() {
-        let _ = std::fs::remove_file(&final_dest);
+    // Windows-safe atomic update: retry up to 3 times if Defender/Google Drive briefly locks file
+    let mut copied = false;
+    for _ in 0..3 {
+        if std::fs::copy(&tmp_dest, &final_dest).is_ok() {
+            copied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    std::fs::rename(&tmp_dest, &final_dest)?;
+    if !copied {
+        let _ = std::fs::remove_file(&final_dest);
+        std::fs::rename(&tmp_dest, &final_dest)?;
+    } else {
+        let _ = std::fs::remove_file(&tmp_dest);
+    }
     let _ = set_meta(conn, "last_tx_backup_at", &now_iso8601());
     mirror_snapshot_if_configured(conn, &final_dest);
     Ok(final_dest)
@@ -148,10 +160,16 @@ pub fn list_local_backups(backup_dir: &Path) -> AppResult<Vec<BackupFileInfo>> {
                     && name.ends_with(".db")
                 {
                     let meta = std::fs::metadata(&path)?;
+                    let modified_at = meta
+                        .modified()
+                        .ok()
+                        .map(|st| chrono::DateTime::<Utc>::from(st).to_rfc3339())
+                        .unwrap_or_default();
                     list.push(BackupFileInfo {
                         filename: name.to_string(),
                         path: path.to_string_lossy().to_string(),
                         size_bytes: meta.len(),
+                        modified_at,
                     });
                 }
             }
