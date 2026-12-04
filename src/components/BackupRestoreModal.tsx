@@ -356,7 +356,8 @@ export function BackupRestoreModal({ activeUser, onClose, onRestored }: BackupRe
                     <div>
                       <span className="font-semibold">{b.filename}</span>{" "}
                       <span className="text-slate-400">
-                        ({(b.size_bytes / 1024).toFixed(0)} KB)
+                        ({(b.size_bytes / 1024).toFixed(0)} KB
+                        {b.modified_at ? ` · ${formatDateTR(b.modified_at)}` : ""})
                       </span>
                     </div>
                     {activeUser.role === "admin" && (

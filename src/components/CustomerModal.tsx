@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { BookUser, X } from "lucide-react";
+import { BookUser, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
-import { parseTLInputToKurus } from "../lib/format";
+import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { useAutoSaveDraft } from "../hooks/useAutoSaveDraft";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type { CustomerBalance, CustomerStatus, UserSummary } from "../types/domain";
@@ -24,6 +24,7 @@ interface CustomerModalProps {
   initialDraft?: CustomerDraftPayload | null;
   onClose: () => void;
   onSaved: (customer: CustomerBalance) => void;
+  onDeleted?: (deletedName: string) => void;
 }
 
 export function CustomerModal({
@@ -33,6 +34,7 @@ export function CustomerModal({
   initialDraft,
   onClose,
   onSaved,
+  onDeleted,
 }: CustomerModalProps) {
   const isEdit = Boolean(editingCustomer);
   const draftKey = isEdit ? `customer_edit_${editingCustomer!.customer_id}` : "customer_form";
@@ -143,6 +145,37 @@ export function CustomerModal({
   };
 
   const isCashier = activeUser.role === "kasiyer";
+
+  const handleDeleteCustomer = async () => {
+    if (!editingCustomer) return;
+    if (editingCustomer.balance_kurus !== 0) {
+      setError(
+        `Bu müşterinin ${formatKurusToTL(editingCustomer.balance_kurus)} bakiyesi var. Silmek için önce bakiyeyi 0,00 ₺ yapın.`
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `"${editingCustomer.full_name}" profilini ve tüm geçmiş kayıtlarını kalıcı olarak silmek istediğinize emin misiniz?\n\n(Silmeden önce otomatik güvenlik yedeği alınacaktır.)`
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const deletedName = await api.deleteCustomer(
+        shopId,
+        editingCustomer.customer_id,
+        activeUser.id
+      );
+      await api.discardDraft(draftKey);
+      onDeleted?.(deletedName);
+    } catch (err) {
+      setError(String(err));
+      setSaving(false);
+    }
+  };
 
   return (
     <>
@@ -301,7 +334,20 @@ export function CustomerModal({
               />
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div>
+                {isEdit && !isCashier && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleDeleteCustomer()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Müşteriyi Sil
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
               <button
                 type="button"
                 onClick={onClose}
@@ -316,6 +362,7 @@ export function CustomerModal({
               >
                 {saving ? "Kaydediliyor..." : isEdit ? "Değişiklikleri Kaydet" : "Müşteriyi Kaydet"}
               </button>
+              </div>
             </div>
           </form>
         </div>

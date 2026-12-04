@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Award, Download, PieChart, TrendingDown, TrendingUp, Users, X } from "lucide-react";
+import { Award, Download, FolderOpen, PieChart, TrendingDown, TrendingUp, Users, X } from "lucide-react";
 import { formatKurusToTL } from "../lib/format";
+import { api } from "../lib/api";
 import { printStatisticsReport } from "../lib/printer";
 import type { CustomerBalance, DashboardSummary } from "../types/domain";
 
@@ -68,6 +69,14 @@ export function StatisticsModal({
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
             >
               <Download className="h-3.5 w-3.5" /> İstatistikleri PDF İndir
+            </button>
+            <button
+              type="button"
+              onClick={() => void api.openPdfFolder()}
+              title="PDF Klasörünü Aç (Belgeler\VeresiyePro_PDFler)"
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+            >
+              <FolderOpen className="h-3.5 w-3.5" /> PDF Klasörü
             </button>
             <button
               type="button"

@@ -2,9 +2,19 @@ import { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
 
-export const CURRENT_APP_VERSION = "1.5.0";
+export const CURRENT_APP_VERSION = "1.6.0";
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
+  {
+    version: "v1.6.0",
+    date: "04.12.2026",
+    items: [
+      "Ana ekrandaki arama kutusu donma / harf silinmeme hatası tamamen çözüldü (anlık sıfır gecikmeli bellek içi arama).",
+      "Arama kutusunda yazı varken ↑/↓ ok tuşları artık metin içinde gezmez, doğrudan müşteri listesinde aşağı/yukarı iner ve Enter ile açar.",
+      "Anlık yedek alma (veresiye_son_islem_yedek.db) Windows/Drive dosya kilidine karşı 3 denemeli güvenli kopyalamaya geçirildi ve her yedeğin son güncellenme saati ekranda gösteriliyor.",
+      "Müşteri Ekstresi ve İstatistikler ekranlarına tek tıkla 'PDF Klasörü' (Belgeler\VeresiyePro_PDFler) kısayolu eklendi.",
+    ],
+  },
   {
     version: "v1.5.0",
     date: "04.12.2026",

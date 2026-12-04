@@ -5,6 +5,7 @@ import {
   Calendar,
   Edit3,
   FileSpreadsheet,
+  FolderOpen,
   MessageCircle,
   MinusCircle,
   PlusCircle,
@@ -124,6 +125,9 @@ export function CustomerLedgerDrawer({
 
   useEffect(() => {
     initialLoadedRef.current = false;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
   }, [customer.customer_id]);
 
   useEffect(() => {
@@ -500,6 +504,15 @@ export function CustomerLedgerDrawer({
               className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
             >
               <Printer className="h-3.5 w-3.5" /> PDF / Ekstre (TR/AR)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void api.openPdfFolder()}
+              title="PDF Ekstre Klasörünü Aç (Belgeler\VeresiyePro_PDFler)"
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+            >
+              <FolderOpen className="h-3.5 w-3.5" /> PDF Klasörü
             </button>
 
             <button
