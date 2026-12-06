@@ -333,6 +333,14 @@ export function CustomerLedgerDrawer({
   // Delete -> Safely delete selected entry
   // + / Insert -> Quick Debt modal | - -> Quick Collection modal
   // Backspace / Escape -> Return to main customer list
+  // Pencereler kapanınca imleç tutar kutusuna döner (klavyeden devam edilebilsin).
+  const anyOverlayOpen = modalOpen || !!editingEntry || showPdfOptions || showContactsPicker || showWaChooser;
+  useEffect(() => {
+    if (anyOverlayOpen) return;
+    const id = window.setTimeout(() => quickAmountRef.current?.focus(), 30);
+    return () => window.clearTimeout(id);
+  }, [anyOverlayOpen]);
+
   useEffect(() => {
     if (modalOpen || editingEntry || showPdfOptions || showContactsPicker || showWaChooser) return;
 
@@ -484,7 +492,7 @@ export function CustomerLedgerDrawer({
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
                 <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
-                  Klavye: [↑↓] Gez · [D] Düzenle · [Del] Sil · [F2/+] Borç · [F3/-] Tahsilat · [Esc] Geri
+                  Klavye: [↑↓] Gez · [D] Düzenle · [Del] Sil · [F2/F5/+] Borç · [F3/F6/-] Tahsilat · [Esc/⌫] Geri
                 </span>
               </div>
             </div>
@@ -558,13 +566,55 @@ export function CustomerLedgerDrawer({
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2">
           <input
             ref={quickAmountRef}
+            data-autofocus="drawer-amount"
+            autoFocus
             type="text"
             value={quickAmount}
             onChange={(e) => setQuickAmount(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                quickNoteRef.current?.focus();
+                if (quickAmount.trim()) quickNoteRef.current?.focus();
+                return;
+              }
+              // Kutu boşken Veresiye 5 tuşları burada da çalışır (fareyle başka yere tıklamaya gerek yok).
+              if (quickAmount.trim() !== "") return;
+              const n = visibleEntries.length;
+              const sel = visibleEntries[selectedRowIdx];
+              const handled = () => {
+                e.preventDefault();
+                e.stopPropagation();
+              };
+              if (e.key === "ArrowDown" && n > 0) {
+                handled();
+                setSelectedRowIdx((i) => Math.min(i + 1, n - 1));
+              } else if (e.key === "ArrowUp" && n > 0) {
+                handled();
+                setSelectedRowIdx((i) => Math.max(i - 1, 0));
+              } else if (e.key === "PageDown" && n > 0) {
+                handled();
+                setSelectedRowIdx((i) => Math.min(i + 10, n - 1));
+              } else if (e.key === "PageUp" && n > 0) {
+                handled();
+                setSelectedRowIdx((i) => Math.max(i - 10, 0));
+              } else if (e.key === "Home" && n > 0) {
+                handled();
+                setSelectedRowIdx(0);
+              } else if (e.key === "End" && n > 0) {
+                handled();
+                setSelectedRowIdx(n - 1);
+              } else if ((e.key === "d" || e.key === "D") && sel) {
+                handled();
+                openEditForEntry(sel);
+              } else if (e.key === "Delete" && sel) {
+                handled();
+                void handleDeleteEntry(sel);
+              } else if (e.key === "+" || e.key === "Insert") {
+                handled();
+                onQuickDebt(customer.customer_id);
+              } else if (e.key === "-") {
+                handled();
+                onQuickCollection(customer.customer_id);
               }
             }}
             placeholder="Tutar yaz (ör: 250) → Enter: Açıklama"

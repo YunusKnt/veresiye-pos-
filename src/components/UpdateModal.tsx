@@ -1,10 +1,21 @@
 import { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
+import pkg from "../../package.json";
 
-export const CURRENT_APP_VERSION = "1.7.0";
+/** Sürüm package.json'dan okunur (tauri.conf.json ve Cargo.toml ile aynı tutulur). */
+export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
+  {
+    version: "v1.7.1",
+    date: "06.12.2026",
+    items: [
+      "Veresiye 5'teki F5 (Borç) ve F6 (Tahsilat) tuşları geri geldi; F2/F3 de çalışmaya devam eder. F5 artık programı yenilemez.",
+      "Boş alanda Backspace yine geri tuşu gibi çalışır (pencereyi / defteri kapatır).",
+      "Müşteri defteri açılınca imleç doğrudan tutar kutusunda; kutu boşken ↑↓, D, Del, + ve - fareye dokunmadan çalışır.",
+    ],
+  },
   {
     version: "v1.7.0",
     date: "06.12.2026",

@@ -128,7 +128,7 @@ export function CollectionModal({
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-              Hızlı Tahsilat Al (F3)
+              Hızlı Tahsilat Al (F3/F6)
             </h2>
             <p className="text-xs text-slate-500">
               Kısmi veya tam ödeme; nakit, kart veya havale olarak işlenir.
