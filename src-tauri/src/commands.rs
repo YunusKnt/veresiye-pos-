@@ -589,7 +589,7 @@ pub fn save_html_as_pdf(filename: String, html_content: String) -> AppResult<Str
 
         let html_url = format!(
             "file:///{}",
-            tmp_html.to_string_lossy().replace('\', "/")
+            tmp_html.to_string_lossy().replace('\\', "/")
         );
         let pdf_arg = format!("--print-to-pdf={}", pdf_path.to_string_lossy());
 

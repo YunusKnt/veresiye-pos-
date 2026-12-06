@@ -390,12 +390,12 @@ pub fn export_full_shop_json(
             "SELECT customer_id, full_name, nickname, phone, credit_limit_kurus, due_days, status, balance_kurus, last_tx_at
              FROM v_customer_balances WHERE shop_id = ?1 ORDER BY full_name ASC",
         )?;
-        stmt.query_map(params![shop_id], |r| {
+        let rows = stmt.query_map(params![shop_id], |r| {
             Ok(json!({
                 "customer_id": r.get::<_, String>(0)?,
                 "full_name": r.get::<_, String>(1)?,
-                "nickname": r.get::<_, String>(2)?,
-                "phone": r.get::<_, String>(3)?,
+                "nickname": r.get::<_, Option<String>>(2)?,
+                "phone": r.get::<_, Option<String>>(3)?,
                 "credit_limit_kurus": r.get::<_, i64>(4)?,
                 "due_days": r.get::<_, i64>(5)?,
                 "status": r.get::<_, String>(6)?,
@@ -403,7 +403,8 @@ pub fn export_full_shop_json(
                 "last_tx_at": r.get::<_, Option<String>>(8)?
             }))
         })?
-        .collect::<Result<Vec<_>, _>>()?
+        .collect::<Result<Vec<_>, _>>()?;
+        rows
     };
 
     let ledger: Vec<Value> = {
@@ -411,7 +412,7 @@ pub fn export_full_shop_json(
             "SELECT id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at
              FROM ledger_entries WHERE shop_id = ?1 ORDER BY created_at ASC",
         )?;
-        stmt.query_map(params![shop_id], |r| {
+        let rows = stmt.query_map(params![shop_id], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "customer_id": r.get::<_, String>(1)?,
@@ -426,7 +427,8 @@ pub fn export_full_shop_json(
                 "created_at": r.get::<_, String>(10)?
             }))
         })?
-        .collect::<Result<Vec<_>, _>>()?
+        .collect::<Result<Vec<_>, _>>()?;
+        rows
     };
 
     let bundle = json!({
