@@ -378,10 +378,10 @@ export function App() {
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
 
-  const reloadAll = async (triggerCloudPush = false) => {
+  const reloadAll = async (triggerCloudPush = false, bumpDrawerNonce = true) => {
     if (!sessionCtx) return;
     await refreshData(sessionCtx.shop_id, filter);
-    setLedgerRefreshNonce((n) => n + 1);
+    if (bumpDrawerNonce) setLedgerRefreshNonce((n) => n + 1);
     if (triggerCloudPush) {
       setLastBackupTime(stampNowHHmm());
       if (syncStatus?.is_configured) {
@@ -1028,7 +1028,7 @@ export function App() {
           onEditCustomer={(cust) => setModal({ kind: "customer", editing: cust })}
           onQuickDebt={(cid) => setModal({ kind: "debt", customerId: cid })}
           onQuickCollection={(cid) => setModal({ kind: "collection", customerId: cid })}
-          onLedgerChanged={() => void reloadAll(true)}
+          onLedgerChanged={(reloadDrawer = true) => void reloadAll(true, reloadDrawer)}
         />
       )}
     </div>

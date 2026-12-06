@@ -1157,6 +1157,38 @@ pub fn list_customer_ledger(
     conn: &Connection,
     customer_id: &str,
 ) -> AppResult<Vec<LedgerEntryRecord>> {
+    // 1. Batch-load ALL itemized lines for this customer in a SINGLE query (fixes N+1 slowdown!)
+    let mut items_by_entry: std::collections::HashMap<String, Vec<LedgerItemRecord>> =
+        std::collections::HashMap::new();
+    {
+        let mut item_stmt = conn.prepare(
+            "SELECT li.id, li.ledger_entry_id, li.product_name, li.barcode,
+                    li.quantity, li.unit_price_kurus, li.line_total_kurus
+             FROM ledger_items li
+             INNER JOIN ledger_entries le ON le.id = li.ledger_entry_id
+             WHERE le.customer_id = ?1",
+        )?;
+        let item_rows = item_stmt.query_map(params![customer_id], |row| {
+            Ok(LedgerItemRecord {
+                id: row.get(0)?,
+                ledger_entry_id: row.get(1)?,
+                product_name: row.get(2)?,
+                barcode: row.get(3)?,
+                quantity: row.get(4)?,
+                unit_price_kurus: row.get(5)?,
+                line_total_kurus: row.get(6)?,
+            })
+        })?;
+        for r in item_rows {
+            let item = r?;
+            items_by_entry
+                .entry(item.ledger_entry_id.clone())
+                .or_default()
+                .push(item);
+        }
+    }
+
+    // 2. Load all ledger entries for this customer in 1 indexed query
     let mut stmt = conn.prepare(
         "SELECT le.id, le.shop_id, le.customer_id, le.entry_type, le.signed_amount_kurus,
                 le.payment_method, le.note, le.reverses_entry_id, le.import_batch_id,
@@ -1191,7 +1223,9 @@ pub fn list_customer_ledger(
     let mut result = Vec::new();
     for r in rows {
         let mut entry = r?;
-        entry.items = load_ledger_items(conn, &entry.id)?;
+        if let Some(items) = items_by_entry.remove(&entry.id) {
+            entry.items = items;
+        }
         result.push(entry);
     }
     Ok(result)

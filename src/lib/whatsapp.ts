@@ -51,14 +51,14 @@ export function buildWhatsAppReminderMessage(
 
   return lang === "ar"
     ? [
-        "السلام عليكم ورحمة الله وبركاته،",
-        `حبينا نذكّركم بكل لطف إنو رصيد حسابكم لغاية تاريخ ${today} هو: ${amount}.`,
-        "بانتظار تشريفكم وزيارتكم بأقرب وقت يناسبكم، ولكم كل الشكر والتقدير.",
+        "السلام عليكم،",
+        `رصيد حسابكم لغاية تاريخ ${today} هو: ${amount}.`,
+        "لو سمحتوا تمرّوا لعندنا بأقرب وقت لتسديد الحساب، ويعطيكم العافية.",
       ].join("\n")
     : [
         "Selamünaleyküm,",
         `${shopName} veresiye hesabınızın ${today} tarihi itibarıyla güncel bakiyesi: ${amount}.`,
-        "Müsait olduğunuzda uğramanızı rica eder, hayırlı günler dileriz.",
+        "Size zahmet en yakın zamanda hesabınızı ödemek için uğrayabilir misiniz, kolay gelsin.",
       ].join("\n");
 }
 

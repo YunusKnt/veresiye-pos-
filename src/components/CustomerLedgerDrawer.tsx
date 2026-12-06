@@ -39,7 +39,7 @@ interface CustomerLedgerDrawerProps {
   onEditCustomer: (customer: CustomerBalance) => void;
   onQuickDebt: (customerId: string) => void;
   onQuickCollection: (customerId: string) => void;
-  onLedgerChanged: () => void;
+  onLedgerChanged: (reloadDrawer?: boolean) => void;
 }
 
 function formatDateAndTime(iso: string): { date: string; time: string } {
@@ -70,6 +70,7 @@ export function CustomerLedgerDrawer({
   const [entries, setEntries] = useState<LedgerEntryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRowIdx, setSelectedRowIdx] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(80);
   const [showDeletedHistory, setShowDeletedHistory] = useState(false);
 
   // Instant inline quick-add bar (debt or collection right on the customer page!)
@@ -127,6 +128,8 @@ export function CustomerLedgerDrawer({
 
   useEffect(() => {
     initialLoadedRef.current = false;
+    setVisibleLimit(80);
+    setSelectedRowIdx(0);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -161,6 +164,17 @@ export function CustomerLedgerDrawer({
       return Math.min(prev, visibleEntries.length - 1);
     });
   }, [visibleEntries.length]);
+
+  const displayedEntries = useMemo(
+    () => visibleEntries.slice(0, visibleLimit),
+    [visibleEntries, visibleLimit]
+  );
+
+  useEffect(() => {
+    if (selectedRowIdx >= visibleLimit - 15 && visibleLimit < visibleEntries.length) {
+      setVisibleLimit((lim) => Math.min(lim + 100, visibleEntries.length));
+    }
+  }, [selectedRowIdx, visibleLimit, visibleEntries.length]);
 
   // Auto-scroll highlighted row into view when navigating with arrow keys!
   useEffect(() => {
@@ -294,8 +308,8 @@ export function CustomerLedgerDrawer({
           ? `+${formatKurusToTL(kurus)} borç anında kaydedildi.`
           : `-${formatKurusToTL(kurus)} tahsilat anında kaydedildi.`
       );
-      // Notify parent summary asynchronously without blocking next entry
-      onLedgerChanged();
+      // Üst özeti yenile ama defteri yeniden çekme (kayıt zaten listeye eklendi)
+      onLedgerChanged(false);
       window.setTimeout(() => quickAmountRef.current?.focus(), 20);
     } catch (err) {
       setError(String(err));
@@ -688,6 +702,7 @@ export function CustomerLedgerDrawer({
               Henüz borç veya tahsilat kaydı yok. Yukarıdan tutar yazıp Enter&apos;a basarak hemen ekleyebilirsiniz.
             </div>
           ) : (
+            <>
             <table className="w-full border-collapse text-left text-sm">
               <thead className="sticky top-0 z-10 border-b-2 border-slate-200 bg-slate-100 text-xs font-bold uppercase tracking-wide text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 <tr>
@@ -704,7 +719,7 @@ export function CustomerLedgerDrawer({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {visibleEntries.map((entry, idx) => {
+                {displayedEntries.map((entry, idx) => {
                   const isSelected = idx === selectedRowIdx;
                   const dt = formatDateAndTime(entry.created_at);
                   const isDebt = entry.signed_amount_kurus > 0;
@@ -835,6 +850,28 @@ export function CustomerLedgerDrawer({
                 })}
               </tbody>
             </table>
+            {visibleLimit < visibleEntries.length && (
+              <div className="flex items-center justify-center gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="text-xs text-slate-500">
+                  İlk <strong>{displayedEntries.length}</strong> / {visibleEntries.length} kayıt gösteriliyor
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((lim) => lim + 200)}
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  +200 Kayıt Daha Göster
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit(visibleEntries.length)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                >
+                  Tümünü Göster
+                </button>
+              </div>
+            )}
+            </>
           )}
         </div>
       </div>

@@ -8,6 +8,15 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.0",
+    date: "07.12.2026",
+    items: [
+      "Çok borçlu / uzun geçmişli müşterilerin sayfası anında açılır (veritabanı sorgusu tek sorguya indirildi, liste parça parça yüklenir).",
+      "Borç yazıp Enter'a basınca yeni kayıt beklemeden listenin en üstünde görünür.",
+      "Arapça WhatsApp hatırlatma mesajı daha kısa ve doğal Suriye lehçesine güncellendi.",
+    ],
+  },
+  {
     version: "v1.7.1",
     date: "06.12.2026",
     items: [
