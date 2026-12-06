@@ -1,3 +1,4 @@
+import { api } from "./api";
 import type { CustomerBalance, DashboardSummary, LedgerEntryRecord } from "../types/domain";
 
 export type PrintLayoutMode = "thermal_58" | "thermal_80" | "a4";
@@ -54,13 +55,13 @@ export function filterEntriesByDate(
  * - Turkish title: BEY BAKKAL - SÜLEYMAN (or shopName)
  * - Arabic title: بي بقال - سليمان (RTL, Western 0-9 numerals, simple everyday layout)
  */
-export function printCustomerStatement(
+export async function printCustomerStatement(
   shopName: string,
   customer: CustomerBalance,
   allEntries: LedgerEntryRecord[],
   mode: PrintLayoutMode,
   options: PrintStatementOptions = {}
-): void {
+): Promise<string | null> {
   const lang: StatementLanguage = options.language ?? "tr";
   const isAr = lang === "ar";
   const isThermal = mode === "thermal_58" || mode === "thermal_80";
@@ -331,8 +332,17 @@ export function printCustomerStatement(
 </body>
 </html>`;
 
+  if (!isThermal) {
+    try {
+      const savedPath = await api.saveHtmlAsPdf(safeTitle, html);
+      return savedPath;
+    } catch {
+      // Fall back to browser print dialog if native PDF generation fails
+    }
+  }
+
   const win = window.open("", "_blank", isThermal ? "width=360,height=640" : "width=960,height=780");
-  if (!win) return;
+  if (!win) return null;
   win.document.open();
   win.document.write(html);
   win.document.close();
@@ -340,16 +350,17 @@ export function printCustomerStatement(
   window.setTimeout(() => {
     win.print();
   }, 300);
+  return null;
 }
 
 /**
  * Generates a clean A4 PDF report of the Shop-Wide & Customer-Ranked Statistics.
  */
-export function printStatisticsReport(
+export async function printStatisticsReport(
   shopName: string,
   summary: DashboardSummary | null,
   customers: CustomerBalance[]
-): void {
+): Promise<string | null> {
   const todayStr = formatWesternDateOnly(new Date().toISOString());
   const allTimeDebt = summary?.all_time_debt_kurus ?? 0;
   const allTimeCollection = summary?.all_time_collection_kurus ?? 0;
@@ -437,13 +448,20 @@ export function printStatisticsReport(
 </body>
 </html>`;
 
-  const win = window.open("", "_blank", "width=960,height=780");
-  if (!win) return;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  window.setTimeout(() => {
-    win.print();
-  }, 300);
+  const statsTitle = `BEY_BAKKAL_Istatistikler_${todayStr}`;
+  try {
+    const savedPath = await api.saveHtmlAsPdf(statsTitle, html);
+    return savedPath;
+  } catch {
+    const win = window.open("", "_blank", "width=960,height=780");
+    if (!win) return null;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    window.setTimeout(() => {
+      win.print();
+    }, 300);
+    return null;
+  }
 }

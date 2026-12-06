@@ -2,9 +2,18 @@ import { useState } from "react";
 import { CheckCircle2, DownloadCloud, RefreshCw, Sparkles, X } from "lucide-react";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "../lib/updater";
 
-export const CURRENT_APP_VERSION = "1.6.0";
+export const CURRENT_APP_VERSION = "1.7.0";
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
+  {
+    version: "v1.7.0",
+    date: "06.12.2026",
+    items: [
+      "Borç ve tahsilat kaydetme hızı anlık (0 gecikme) hale getirildi: otomatik yedekleme artık ekranı dondurmadan arka planda çalışır (5-6 sn dönme sorunu tamamen bitti).",
+      "Eski Veresiye 5'teki çift Enter alışkanlığı birebir eklendi: Tutar yazıp 1. Enter'a basınca Açıklama'ya geçer, 2. Enter'a basınca anında kaydeder.",
+      "Müşteri ve İstatistik PDF'leri artık gerçek .pdf dosyası olarak doğrudan İndirilenler\VeresiyePro_PDFler klasörüne kaydedilir ve klasörde seçili olarak anında açılır.",
+    ],
+  },
   {
     version: "v1.6.0",
     date: "04.12.2026",

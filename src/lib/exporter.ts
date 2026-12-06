@@ -13,14 +13,6 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-/** Base64 içeriği dosya olarak indirir (ör. uygulamanın .db yedeği). */
-export function downloadBase64File(filename: string, base64: string, mime = "application/octet-stream"): void {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  triggerDownload(new Blob([bytes], { type: mime }), filename);
-}
-
 /**
  * Downloads a sample UTF-8 BOM semicolon-delimited CSV template that opens cleanly in Turkish Excel.
  */
@@ -80,26 +72,4 @@ export function downloadFullShopJson(jsonText: string, shopName: string): void {
   const safeName = shopName.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]+/g, "_");
   const dateTag = new Date().toISOString().slice(0, 10);
   triggerDownload(blob, `VeresiyePro_TamYedek_${safeName}_${dateTag}.json`);
-}
-
-export function exportDebtorListXlsx(shopName: string, customers: CustomerBalance[]): void {
-  const rows = customers.map((c) => ({
-    "Müşteri": c.full_name,
-    Lakap: c.nickname || "",
-    Telefon: c.phone || "",
-    "Son İşlem": c.last_tx_at ? formatDateTR(c.last_tx_at) : "",
-    "Bakiye (₺)": Number((c.balance_kurus / 100).toFixed(2)),
-  }));
-  const total = customers.reduce((a, c) => a + c.balance_kurus, 0);
-  rows.push({
-    "Müşteri": "TOPLAM",
-    Lakap: "",
-    Telefon: "",
-    "Son İşlem": "",
-    "Bakiye (₺)": Number((total / 100).toFixed(2)),
-  });
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Borçlu Listesi");
-  const day = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `${shopName.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]+/g, "_")}_Borclu_Listesi_${day}.xlsx`);
 }

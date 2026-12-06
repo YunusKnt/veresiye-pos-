@@ -77,6 +77,8 @@ export function CustomerLedgerDrawer({
   const [quickNote, setQuickNote] = useState("");
   const [quickSaving, setQuickSaving] = useState(false);
   const quickAmountRef = useRef<HTMLInputElement | null>(null);
+  const quickNoteRef = useRef<HTMLInputElement | null>(null);
+  const quickSubmitLockRef = useRef(false);
 
   // Edit entry modal (triggered by `D` key or Düzenle button)
   const [editingEntry, setEditingEntry] = useState<LedgerEntryRecord | null>(null);
@@ -248,48 +250,57 @@ export function CustomerLedgerDrawer({
     }
   };
 
-  // Instant inline quick debt or collection submission (immediately updates top of list!)
+  // Instant inline quick debt or collection submission (0ms optimistic UI + non-blocking bg backup!)
   const handleQuickSubmit = async (kind: "borc" | "tahsilat") => {
+    if (quickSubmitLockRef.current) return;
     const kurus = parseTLInputToKurus(quickAmount);
     if (!kurus || kurus <= 0) {
       setError("Lütfen geçerli bir tutar yazın (ör: 125 veya 125,50).");
       quickAmountRef.current?.focus();
       return;
     }
+    quickSubmitLockRef.current = true;
     setQuickSaving(true);
     setError(null);
     try {
-      if (kind === "borc") {
-        await api.recordDebt({
-          shop_id: shopId,
-          customer_id: customer.customer_id,
-          amount_kurus: kurus,
-          note: quickNote.trim() || undefined,
-          items: [],
-          created_by: activeUser.id,
-          device_id: deviceId,
-        });
-        setInfoMsg(`+${formatKurusToTL(kurus)} borç eklendi (anında en üste işlendi).`);
-      } else {
-        await api.recordCollection({
-          shop_id: shopId,
-          customer_id: customer.customer_id,
-          amount_kurus: kurus,
-          payment_method: "nakit",
-          note: quickNote.trim() || undefined,
-          created_by: activeUser.id,
-          device_id: deviceId,
-        });
-        setInfoMsg(`-${formatKurusToTL(kurus)} tahsilat alındı.`);
-      }
+      const created =
+        kind === "borc"
+          ? await api.recordDebt({
+              shop_id: shopId,
+              customer_id: customer.customer_id,
+              amount_kurus: kurus,
+              note: quickNote.trim() || undefined,
+              items: [],
+              created_by: activeUser.id,
+              device_id: deviceId,
+            })
+          : await api.recordCollection({
+              shop_id: shopId,
+              customer_id: customer.customer_id,
+              amount_kurus: kurus,
+              payment_method: "nakit",
+              note: quickNote.trim() || undefined,
+              created_by: activeUser.id,
+              device_id: deviceId,
+            });
+
+      // Instant 0ms UI update: prepend new entry directly to top of list!
+      setEntries((prev) => [created, ...prev]);
       setQuickAmount("");
       setQuickNote("");
       setSelectedRowIdx(0);
-      await loadEntries();
+      setInfoMsg(
+        kind === "borc"
+          ? `+${formatKurusToTL(kurus)} borç anında kaydedildi.`
+          : `-${formatKurusToTL(kurus)} tahsilat anında kaydedildi.`
+      );
+      // Notify parent summary asynchronously without blocking next entry
       onLedgerChanged();
+      window.setTimeout(() => quickAmountRef.current?.focus(), 20);
     } catch (err) {
       setError(String(err));
     } finally {
+      quickSubmitLockRef.current = false;
       setQuickSaving(false);
     }
   };
@@ -509,7 +520,7 @@ export function CustomerLedgerDrawer({
             <button
               type="button"
               onClick={() => void api.openPdfFolder()}
-              title="PDF Ekstre Klasörünü Aç (Belgeler\VeresiyePro_PDFler)"
+              title="PDF Klasörünü Aç (İndirilenler\VeresiyePro_PDFler)"
               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
             >
               <FolderOpen className="h-3.5 w-3.5" /> PDF Klasörü
@@ -553,13 +564,14 @@ export function CustomerLedgerDrawer({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                void handleQuickSubmit("borc");
+                quickNoteRef.current?.focus();
               }
             }}
-            placeholder="Hızlı tutar yaz (ör: 250) → Enter ile Borç Ekle"
+            placeholder="Tutar yaz (ör: 250) → Enter: Açıklama"
             className="w-64 rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-sm font-bold tabular-nums focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
           />
           <input
+            ref={quickNoteRef}
             type="text"
             value={quickNote}
             onChange={(e) => setQuickNote(e.target.value)}
@@ -569,7 +581,7 @@ export function CustomerLedgerDrawer({
                 void handleQuickSubmit("borc");
               }
             }}
-            placeholder="Açıklama / Not (isteğe bağlı)"
+            placeholder="Açıklama (isteğe bağlı) → Enter: Borç Kaydet"
             className="min-w-[200px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
           />
           <button
@@ -1016,13 +1028,23 @@ export function CustomerLedgerDrawer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    printCustomerStatement(shopName, customer, visibleEntries, "a4", {
-                      language: pdfLang,
-                      startDate: pdfStartDate || undefined,
-                      endDate: pdfEndDate || undefined,
-                    });
+                  onClick={async () => {
                     setShowPdfOptions(false);
+                    setInfoMsg("PDF hazırlanıyor...");
+                    const savedPath = await printCustomerStatement(
+                      shopName,
+                      customer,
+                      visibleEntries,
+                      "a4",
+                      {
+                        language: pdfLang,
+                        startDate: pdfStartDate || undefined,
+                        endDate: pdfEndDate || undefined,
+                      }
+                    );
+                    if (savedPath) {
+                      setInfoMsg(`PDF İndirilenler klasörüne kaydedildi: ${savedPath}`);
+                    }
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-xs font-bold text-white hover:bg-blue-700"
                 >

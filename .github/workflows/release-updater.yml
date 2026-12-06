@@ -13,6 +13,9 @@ on:
       tag_name:
         description: "Sürüm etiketi (ör: v1.2.0) — tauri.conf.json'daki sürümle aynı olmalı"
         required: true
+      release_notes:
+        description: "Abimin güncelleme ekranında göreceği yenilikler (boş bırakılabilir)"
+        required: false
 permissions:
   contents: write
 jobs:
@@ -45,7 +48,7 @@ jobs:
         with:
           tagName: ${{ github.event.inputs.tag_name || github.ref_name }}
           releaseName: "VeresiyePro ${{ github.event.inputs.tag_name || github.ref_name }}"
-          releaseBody: "VeresiyePro güncellemesi. Kurulu program açılışta bunu otomatik önerir."
+          releaseBody: ${{ github.event.inputs.release_notes || 'Yeni özellikler, klavye iyileştirmeleri ve hata düzeltmeleri. Program içinden tek tıkla, veriler silinmeden güncellenir.' }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true

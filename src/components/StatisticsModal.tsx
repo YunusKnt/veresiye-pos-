@@ -23,6 +23,7 @@ export function StatisticsModal({
   onClose,
 }: StatisticsModalProps) {
   const [tab, setTab] = useState<StatTab>("top_debt_alltime");
+  const [pdfMsg, setPdfMsg] = useState<string | null>(null);
 
   const allTimeDebt = summary?.all_time_debt_kurus ?? 0;
   const allTimeCollection = summary?.all_time_collection_kurus ?? 0;
@@ -65,7 +66,15 @@ export function StatisticsModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => printStatisticsReport(shopName, summary, customers)}
+              onClick={async () => {
+                setPdfMsg("İstatistik PDF'i hazırlanıyor...");
+                const saved = await printStatisticsReport(shopName, summary, customers);
+                if (saved) {
+                  setPdfMsg(`PDF İndirilenler klasörüne kaydedildi: ${saved}`);
+                } else {
+                  setPdfMsg(null);
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
             >
               <Download className="h-3.5 w-3.5" /> İstatistikleri PDF İndir
@@ -73,7 +82,7 @@ export function StatisticsModal({
             <button
               type="button"
               onClick={() => void api.openPdfFolder()}
-              title="PDF Klasörünü Aç (Belgeler\VeresiyePro_PDFler)"
+              title="PDF Klasörünü Aç (İndirilenler\VeresiyePro_PDFler)"
               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
             >
               <FolderOpen className="h-3.5 w-3.5" /> PDF Klasörü
@@ -89,6 +98,11 @@ export function StatisticsModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {pdfMsg && (
+            <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {pdfMsg}
+            </div>
+          )}
           {/* Shop-wide All-Time Summary Cards */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 dark:border-rose-900 dark:bg-rose-950/30">

@@ -1,6 +1,6 @@
 [package]
 name = "veresiye-pos"
-version = "1.6.0"
+version = "1.7.0"
 description = "Bakkal & Market Veresiye Takip Programi — Crash-Safe Local-First Desktop App"
 authors = ["Operator"]
 edition = "2021"

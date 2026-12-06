@@ -1,5 +1,4 @@
 import * as XLSX from "xlsx";
-import { api, type ExaCustomerMeta } from "./api";
 import { parseTLInputToKurus } from "./format";
 import type { CustomerBalance } from "../types/domain";
 
@@ -16,15 +15,11 @@ export type TargetField =
 
 export interface ParsedImportFile {
   filename: string;
-  encoding: "UTF-8" | "Windows-1254" | "Binary (Excel)" | "Terkon .exa";
+  encoding: "UTF-8" | "Windows-1254" | "Binary (Excel)";
   delimiter: string;
   headers: string[];
   rawRows: string[][];
   suggestedMapping: Record<number, TargetField>;
-  /** Sihirbazda gösterilen kaynak açıklaması (örn. Terkon yedeğinin tarihi ve hareket sayısı). */
-  sourceNote?: string;
-  /** Terkon .exa: "Cari ID" -> limit, arşiv durumu ve tam hareket geçmişi. */
-  exaMeta?: Record<string, ExaCustomerMeta>;
 }
 
 export interface ValidatedImportRow {
@@ -43,10 +38,9 @@ export interface ValidatedImportRow {
 function normalizeHeader(h: string): string {
   return h
     .trim()
-    .replace(/İ/g, "i")
-    .replace(/I/g, "i")
     .toLowerCase()
     .replace(/ı/g, "i")
+    .replace(/İ/g, "i")
     .replace(/ğ/g, "g")
     .replace(/ü/g, "u")
     .replace(/ş/g, "s")
@@ -60,30 +54,21 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   const mapping: Record<number, TargetField> = {};
   headers.forEach((raw, idx) => {
     const h = normalizeHeader(raw);
-    // Terkon Veresiye 5 başlıkları: Cari Ünvan, Bakiye, T.Borç, T.Alacak, Son İşlem
-    if (/^cari id$/.test(h)) {
+    if (/(cari kodu|kod)/.test(h) && !/(unvan|ad|isim)/.test(h)) {
       mapping[idx] = "ignore";
-    } else if (/^(cari )?unvan$|^cari unvan$/.test(h)) {
-      mapping[idx] = "full_name";
-    } else if (/^t ?borc$|^toplam borc$/.test(h)) {
-      mapping[idx] = "debt";
-    } else if (/^t ?alacak$|^toplam alacak$/.test(h)) {
-      mapping[idx] = "credit";
-    } else if (/^son islem( tarihi)?$/.test(h)) {
-      mapping[idx] = "ignore";
-    } else if (/(ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
+    } else if (/(cari unvan|ad soyad|adi soyadi|cari adi|musteri|isim|unvan|ad)/.test(h) && !/adres/.test(h)) {
       mapping[idx] = "full_name";
     } else if (/(lakap|rumuz|kisaltma)/.test(h)) {
       mapping[idx] = "nickname";
     } else if (/(telefon|tel|gsm|cep|numara)/.test(h)) {
       mapping[idx] = "phone";
-    } else if (/(adres|mahalle|daire|kat)/.test(h)) {
+    } else if (/(adres|sehir|mahalle|daire|kat)/.test(h)) {
       mapping[idx] = "address";
     } else if (/(bakiye|kalan|net)/.test(h)) {
       mapping[idx] = "balance";
-    } else if (/(borc|veresiye|tutar)/.test(h)) {
+    } else if (/(t borc|borc|veresiye|tutar)/.test(h)) {
       mapping[idx] = "debt";
-    } else if (/(alacak|tahsilat|odenen)/.test(h)) {
+    } else if (/(t alacak|alacak|tahsilat|odenen)/.test(h)) {
       mapping[idx] = "credit";
     } else if (/(not|aciklama|son islem|detay)/.test(h)) {
       mapping[idx] = "note";
@@ -94,10 +79,6 @@ export function autoMapHeaders(headers: string[]): Record<number, TargetField> {
   return mapping;
 }
 
-/**
- * Decodes CSV/TSV bytes trying strict UTF-8 first, then falling back to Windows-1254 (ISO-8859-9)
- * so Turkish characters (ğ, ü, ş, ı, İ, ö, ç) from legacy Windows apps never break.
- */
 function decodeTurkishText(buf: ArrayBuffer): { text: string; encoding: "UTF-8" | "Windows-1254" } {
   const bytes = new Uint8Array(buf);
   try {
@@ -154,44 +135,15 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-/** İlk 15 satırda hem ünvan/ad hem bakiye/borç sütunu olan satır başlıktır; yoksa 0. */
-function findHeaderRowIndex(rows: string[][]): number {
-  for (let i = 0; i < Math.min(rows.length, 15); i++) {
-    const cells = rows[i].map(normalizeHeader);
-    const hasName = cells.some((c) => /(unvan|ad soyad|adi soyadi|musteri|isim)/.test(c));
-    const hasMoney = cells.some((c) => /(bakiye|borc|alacak)/.test(c));
-    if (hasName && hasMoney) return i;
-  }
-  return 0;
-}
-
-/** "Toplam", "Genel Toplam" gibi alt toplam satırları müşteri değildir. */
-function isTotalsRow(row: string[]): boolean {
-  const first = row.find((c) => c.trim().length > 0);
-  if (!first) return false;
-  return /^(genel )?toplam\b/.test(normalizeHeader(first));
-}
-
 export async function parseImportFile(file: File): Promise<ParsedImportFile> {
   const lower = file.name.toLowerCase();
+
   if (lower.endsWith(".exa")) {
-    // Terkon / EXA Bilişim "Veresiye 5" yedeği: çözme Rust tarafında yapılır (zlib + SQLite).
-    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-    const exa = await api.readExaBackup(bytes);
-    return {
-      filename: file.name,
-      encoding: "Terkon .exa",
-      delimiter: "—",
-      headers: exa.headers,
-      rawRows: exa.rows,
-      suggestedMapping: autoMapHeaders(exa.headers),
-      exaMeta: exa.meta,
-      sourceNote:
-        `Veresiye 5 yedeği${exa.firm_name ? ` · ${exa.firm_name}` : ""}` +
-        `${exa.backup_date ? ` · ${exa.backup_date}` : ""} · ${exa.customer_count} cari, ` +
-        `${exa.importable_movement_count.toLocaleString("tr-TR")} hareket (borç, tahsilat, limit, geçmiş tarihler) birebir aktarılacak.`,
-    };
+    throw new Error(
+      ".exa dosyası eski Terkon Veresiye 5'in özel sıkıştırılmış yedek formatıdır (düz metin/Excel değildir). Eski Veresiye 5 programında üst araç çubuğundaki 'Excel'e Aktar' butonuna basıp .xls / .xlsx olarak dışa aktarın ve o Excel dosyasını buraya yükleyin."
+    );
   }
+
   const buf = await file.arrayBuffer();
 
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
@@ -204,10 +156,8 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
     const strRows = matrix
       .map((r) => r.map((v) => String(v ?? "").trim()))
       .filter((r) => r.some((c) => c.length > 0));
-    // Terkon gibi programlar tablonun üstüne başlık/tarih satırı koyabilir: gerçek başlığı bul.
-    const headerIdx = findHeaderRowIndex(strRows);
-    const headers = strRows[headerIdx] ?? [];
-    const rawRows = strRows.slice(headerIdx + 1).filter((r) => !isTotalsRow(r));
+    const headers = strRows[0] ?? [];
+    const rawRows = strRows.slice(1);
     return {
       filename: file.name,
       encoding: "Binary (Excel)",
@@ -238,8 +188,14 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
     };
   }
 
-  // CSV / TSV
   const { text, encoding } = decodeTurkishText(buf);
+  // Guard against binary files accidentally selected as CSV
+  if (text.includes("\u0000")) {
+    throw new Error(
+      "Seçilen dosya metin/Excel formatında değil (ikili/sıkıştırılmış dosya). Lütfen eski programdan 'Excel'e Aktar' (.xlsx / .xls / .csv) ile dışa aktardığınız dosyayı seçin."
+    );
+  }
+
   const firstLine = text.split(/\r?\n/)[0] ?? "";
   const delimiter = detectDelimiter(firstLine);
   const matrix = parseDelimitedText(text, delimiter);
@@ -259,8 +215,7 @@ export async function parseImportFile(file: File): Promise<ParsedImportFile> {
 export function validateImportRows(
   rawRows: string[][],
   mapping: Record<number, TargetField>,
-  existingCustomers: CustomerBalance[],
-  opts: { lenientPhone?: boolean } = {}
+  existingCustomers: CustomerBalance[]
 ): ValidatedImportRow[] {
   const byName = new Map<string, string>();
   const byPhone = new Map<string, string>();
@@ -296,19 +251,21 @@ export function validateImportRows(
     const errors: string[] = [];
     if (!full_name) errors.push("Ad Soyad boş");
 
-    if (phone && !opts.lenientPhone) {
+    if (phone) {
       const digits = phone.replace(/\D/g, "");
       if (digits.length < 10) errors.push("Telefon eksik (<10 hane)");
     }
 
     let balance_kurus = 0;
     if (balanceRaw) {
-      const parsed = parseTLInputToKurus(balanceRaw);
+      // Handle Terkon Veresiye 5 format like "14.055,00 TL"
+      const cleanedBal = balanceRaw.replace(/TL/gi, "").trim();
+      const parsed = parseTLInputToKurus(cleanedBal);
       if (parsed === null) errors.push(`Geçersiz bakiye: "${balanceRaw}"`);
       else balance_kurus = parsed;
     } else if (debtRaw || creditRaw) {
-      const d = debtRaw ? parseTLInputToKurus(debtRaw) : 0;
-      const c = creditRaw ? parseTLInputToKurus(creditRaw) : 0;
+      const d = debtRaw ? parseTLInputToKurus(debtRaw.replace(/TL/gi, "").trim()) : 0;
+      const c = creditRaw ? parseTLInputToKurus(creditRaw.replace(/TL/gi, "").trim()) : 0;
       if (d === null) errors.push(`Geçersiz borç: "${debtRaw}"`);
       if (c === null) errors.push(`Geçersiz alacak: "${creditRaw}"`);
       balance_kurus = (d ?? 0) - (c ?? 0);
@@ -321,7 +278,7 @@ export function validateImportRows(
       null;
 
     return {
-      rowIndex: idx + 2, // 1-based Excel row (header is row 1)
+      rowIndex: idx + 2,
       full_name,
       nickname,
       phone,

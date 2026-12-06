@@ -16,7 +16,7 @@ export function formatKurusToTL(kurus: number): string {
  * Returns null if input is invalid.
  */
 export function parseTLInputToKurus(raw: string): number | null {
-  const cleaned = raw.trim().replace(/₺|\bTL\b|TL$/gi, "").replace(/\s+/g, "");
+  const cleaned = raw.trim().replace(/₺/g, "").replace(/\s+/g, "");
   if (!cleaned) return null;
 
   let normalized: string;

@@ -292,6 +292,8 @@ export const api = {
     invoke<string>("open_backup_folder", { customDir: customDir || null }),
   detectCloudDriveDir: () => invoke<string | null>("detect_cloud_drive_dir"),
   openPdfFolder: () => invoke<string>("open_pdf_folder"),
+  saveHtmlAsPdf: (filename: string, htmlContent: string) =>
+    invoke<string>("save_html_as_pdf", { filename, htmlContent }),
   openWhatsAppTarget: (url: string, mode: "app" | "chrome") =>
     invoke<string>("open_whatsapp_target", { url, mode }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),

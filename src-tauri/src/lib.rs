@@ -178,6 +178,7 @@ pub fn run() {
             commands::open_backup_folder,
             commands::detect_cloud_drive_dir,
             commands::open_pdf_folder,
+            commands::save_html_as_pdf,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

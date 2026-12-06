@@ -36,19 +36,6 @@ export interface AuthSessionView {
   expires_at: string;
 }
 
-export interface BackupFileInfo {
-  filename: string;
-  path: string;
-  size_bytes: number;
-}
-
-export interface BackupStatus {
-  last_backup_at: string | null;
-  backup_dir: string;
-  mirror_dir: string | null;
-  backup_count: number;
-}
-
 export interface SyncStatusInfo {
   status: SyncStateKind;
   pending_count: number;
@@ -184,25 +171,4 @@ export interface PeriodReport {
   net_change_kurus: number;
   top_debtors: CustomerBalance[];
   inactive_debtors: CustomerBalance[];
-}
-
-export interface GDriveStatus {
-  connected: boolean;
-  email: string | null;
-  last_upload_at: string | null;
-  last_error: string | null;
-}
-
-export interface DriveBackup {
-  id: string;
-  name: string;
-  size_bytes: number;
-}
-
-export interface BackupSummary {
-  customer_count: number;
-  debtor_count: number;
-  total_receivable_kurus: number;
-  entry_count: number;
-  last_entry_at: string | null;
 }

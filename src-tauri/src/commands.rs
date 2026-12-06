@@ -203,7 +203,8 @@ pub fn create_customer(
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::create_customer(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -214,7 +215,8 @@ pub fn update_customer(
 ) -> AppResult<CustomerBalance> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::update_customer(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -248,7 +250,8 @@ pub fn record_debt(
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::record_debt(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -259,7 +262,8 @@ pub fn record_collection(
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::record_collection(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -270,7 +274,8 @@ pub fn record_opening_balance(
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::record_opening_balance(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -288,7 +293,8 @@ pub fn write_off_small_change(
         &input.device_id,
         input.max_abs_kurus,
     )?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -299,7 +305,8 @@ pub fn edit_ledger_entry(
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::edit_ledger_entry(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -310,7 +317,8 @@ pub fn void_ledger_entry(
 ) -> AppResult<LedgerEntryRecord> {
     let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
     let res = ledger::void_ledger_entry(&mut conn, input)?;
-    let _ = backup::save_instant_tx_snapshot(&conn, &state.backup_dir);
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
     Ok(res)
 }
 
@@ -496,28 +504,141 @@ pub fn detect_cloud_drive_dir() -> AppResult<Option<String>> {
     Ok(None)
 }
 
+fn resolve_pdf_output_dir() -> PathBuf {
+    let base = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let downloads = base.join("Downloads");
+    let target = if downloads.exists() {
+        downloads.join("VeresiyePro_PDFler")
+    } else {
+        base.join("VeresiyePro_PDFler")
+    };
+    let _ = std::fs::create_dir_all(&target);
+    target
+}
+
 #[tauri::command]
 pub fn open_pdf_folder() -> AppResult<String> {
+    let target = resolve_pdf_output_dir();
+    let path_str = target.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
     {
-        let base = std::env::var("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("."));
-        let docs = base.join("Documents");
-        let target = if docs.exists() {
-            docs.join("VeresiyePro_PDFler")
-        } else {
-            base.join("VeresiyePro_PDFler")
-        };
-        let _ = std::fs::create_dir_all(&target);
-        let path_str = target.to_string_lossy().to_string();
         let _ = std::process::Command::new("explorer.exe")
             .arg(&path_str)
             .spawn();
-        return Ok(path_str);
     }
+    Ok(path_str)
+}
+
+/// Converts HTML (with full Turkish UTF-8 & Arabic RTL shaping) into a REAL `.pdf` file
+/// saved directly in Windows `Downloads\VeresiyePro_PDFler\<filename>.pdf` using headless Chrome/Edge,
+/// then opens Explorer highlighting the saved PDF file so the user sees it immediately!
+#[tauri::command]
+pub fn save_html_as_pdf(filename: String, html_content: String) -> AppResult<String> {
+    let out_dir = resolve_pdf_output_dir();
+    let safe_base: String = filename
+        .trim()
+        .trim_end_matches(".pdf")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = if safe_base.is_empty() {
+        "VeresiyePro_Ekstre".to_string()
+    } else {
+        safe_base
+    };
+    let pdf_path = out_dir.join(format!("{}.pdf", stem));
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let tmp_html = std::env::temp_dir().join(format!(
+            "veresiye_pdf_{}.html",
+            chrono::Utc::now().timestamp_millis()
+        ));
+        std::fs::write(&tmp_html, html_content.as_bytes())?;
+
+        let mut browsers: Vec<String> = vec![
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_string(),
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe".to_string(),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe".to_string(),
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe".to_string(),
+        ];
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            browsers.push(format!(
+                r"{}\Google\Chrome\Application\chrome.exe",
+                local_app
+            ));
+            browsers.push(format!(
+                r"{}\Microsoft\Edge\Application\msedge.exe",
+                local_app
+            ));
+        }
+
+        let html_url = format!(
+            "file:///{}",
+            tmp_html.to_string_lossy().replace('\', "/")
+        );
+        let pdf_arg = format!("--print-to-pdf={}", pdf_path.to_string_lossy());
+
+        let mut generated = false;
+        for browser in browsers {
+            if !std::path::Path::new(&browser).exists() {
+                continue;
+            }
+            let status = Command::new(&browser)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args([
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--no-pdf-header-footer",
+                    &pdf_arg,
+                    &html_url,
+                ])
+                .status();
+            if status.is_ok() && pdf_path.exists() && std::fs::metadata(&pdf_path).map(|m| m.len() > 500).unwrap_or(false) {
+                generated = true;
+                break;
+            }
+        }
+        let _ = std::fs::remove_file(&tmp_html);
+
+        if generated {
+            let pdf_str = pdf_path.to_string_lossy().to_string();
+            // Open Explorer highlighting the exact newly created PDF file!
+            let _ = Command::new("explorer.exe")
+                .arg(format!("/select,{}", pdf_str))
+                .spawn();
+            return Ok(pdf_str);
+        }
+
+        // Fallback if headless browser failed: save standalone HTML into Downloads\VeresiyePro_PDFler and open it
+        let html_fallback = out_dir.join(format!("{}.html", stem));
+        std::fs::write(&html_fallback, html_content.as_bytes())?;
+        let fb_str = html_fallback.to_string_lossy().to_string();
+        let _ = Command::new("explorer.exe")
+            .arg(format!("/select,{}", fb_str))
+            .spawn();
+        return Ok(fb_str);
+    }
+
     #[cfg(not(target_os = "windows"))]
     {
-        Ok("Documents/VeresiyePro_PDFler".to_string())
+        let html_fallback = out_dir.join(format!("{}.html", stem));
+        std::fs::write(&html_fallback, html_content.as_bytes())?;
+        Ok(html_fallback.to_string_lossy().to_string())
     }
 }

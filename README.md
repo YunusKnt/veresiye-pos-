@@ -40,27 +40,6 @@ npm run tauri dev
 
 ---
 
-## Otomatik Güncelleme (Tek Tıkla) — Tek Seferlik Kurulum
-
-Kurulu program açılışta GitHub Releases'teki `latest.json`'a bakar; yeni sürüm varsa üstte
-"Tek Tıkla Güncelle" çubuğu çıkar. Güncellemeden önce otomatik yedek alınır, veriler silinmez.
-
-Güncellemeler için **repo herkese açık (Public) olmalı**; gizli repoda uygulama `latest.json`'u indiremez.
-
-1. İmza anahtarı üretildi; public key `src-tauri/tauri.conf.json` → `plugins.updater.pubkey` alanında.
-   Gizli anahtar ve şifresi repoda **yok**, geliştiricinin bilgisayarında saklanır (kaybolursa
-   kurulu programlar yeni güncellemeleri kabul etmez; yeniden elle kurulum gerekir).
-2. GitHub → Settings → Secrets and variables → Actions altında iki secret olmalı:
-   `TAURI_SIGNING_PRIVATE_KEY` (`veresiye.key` dosyasının içeriği) ve
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (`sifre.txt` içeriği).
-3. Yeni sürüm yayını: `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` ve `package.json` içindeki
-   sürümü yükselt (ör. 1.2.1), commit et; sonra ya `git tag v1.2.1 && git push origin v1.2.1`
-   ya da GitHub → Actions → **release-updater** → **Run workflow** → etikete `v1.2.1` yaz.
-   İş akışı imzalı kurulum dosyasını + `latest.json`'u Releases'e koyar.
-
-Not: Sürüm 1.2.0 imza anahtarlı ilk sürümdür; bunu bir kez elle kurmak gerekir, sonrası tek tık.
-Normal geliştirme derlemesi (`build-windows`) imza anahtarı istemez.
-
 ## 1 Dakikalık Otomatik Doğrulama
 ```powershell
 python3 tests/verify_core_sqlite.py   # SQLite WAL/FULL, CP1254, rollback, günlük yedek, os._exit(1) çökme (~0.1 sn)
