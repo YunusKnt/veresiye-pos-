@@ -449,8 +449,9 @@ pub fn open_whatsapp_target(url: String, mode: String) -> AppResult<String> {
             }
         }
         // For "app" (whatsapp://send?...) or fallback if Chrome not installed
-        Command::new("cmd")
-            .args(["/C", "start", "", &url])
+        // cmd /C start adresi '&' işaretinde keser (mesaj metni kaybolur); rundll32 adresi olduğu gibi iletir.
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
             .spawn()
             .map_err(|e| AppError::Validation(format!("WhatsApp acilamadi: {}", e)))?;
         return Ok(mode);

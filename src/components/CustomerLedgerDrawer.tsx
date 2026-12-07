@@ -17,7 +17,7 @@ import {
 import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
-import { openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
+import { buildWhatsAppReminderMessage, openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
 import { filterEntriesByDate, printCustomerStatement, type StatementLanguage } from "../lib/printer";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type {
@@ -439,6 +439,15 @@ export function CustomerLedgerDrawer({
 
   const handleLaunchWhatsApp = async (mode: WhatsAppTargetMode) => {
     setShowWaChooser(false);
+    // Masaüstü uygulaması mesajı bazen boş açar: metni panoya da koy, boşsa Ctrl+V yeter.
+    if (mode === "app") {
+      try {
+        await navigator.clipboard.writeText(buildWhatsAppReminderMessage(shopName, customer, waLang));
+        setInfoMsg("Mesaj panoya da kopyalandı; WhatsApp'ta kutu boşsa Ctrl+V yapın.");
+      } catch {
+        /* pano kullanılamazsa sessiz geç */
+      }
+    }
     const ok = await openWhatsAppReminder(shopName, customer, waLang, mode);
     if (!ok) {
       setError("WhatsApp açılamadı; telefon numarasını kontrol edin.");

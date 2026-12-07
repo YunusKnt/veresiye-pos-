@@ -8,6 +8,13 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.1",
+    date: "07.12.2026",
+    items: [
+      "WhatsApp Masaüstü Uygulaması ile hatırlatma gönderirken mesaj metni artık kutuya geliyor (adres '&' işaretinde kesiliyordu). Mesaj ayrıca panoya da kopyalanır.",
+    ],
+  },
+  {
     version: "v1.8.0",
     date: "07.12.2026",
     items: [
