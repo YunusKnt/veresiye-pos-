@@ -8,6 +8,13 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.2",
+    date: "09.12.2026",
+    items: [
+      "PDF ekstreye yeni tarih seçeneği: \"Son Tahsilattan Bu Yana\". Müşterinin son ödeme gününden itibaren listeler, PDF'in üstünde son ödemenin tarihi ve tutarı büyük ve renkli yazılır (Türkçe ve Arapça).",
+    ],
+  },
+  {
     version: "v1.8.1",
     date: "07.12.2026",
     items: [
