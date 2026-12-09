@@ -8,6 +8,8 @@ export interface PrintStatementOptions {
   language?: StatementLanguage;
   startDate?: string; // YYYY-MM-DD
   endDate?: string;   // YYYY-MM-DD
+  /** "Son tahsilattan bu yana" modu: PDF üstüne son ödeme bilgisi kutusu eklenir. */
+  highlightLastPayment?: boolean;
 }
 
 function escapeHtml(s: string): string {
@@ -48,6 +50,17 @@ export function filterEntriesByDate(
     if (endDate && day > endDate) return false;
     return true;
   });
+}
+
+/** Müşterinin en son (iptal/silinmemiş) tahsilat kaydı; yoksa null. */
+export function findLastPayment(entries: LedgerEntryRecord[]): LedgerEntryRecord | null {
+  let last: LedgerEntryRecord | null = null;
+  for (const e of entries) {
+    if (e.is_voided || e.entry_type === "iptal") continue;
+    if (e.signed_amount_kurus >= 0) continue;
+    if (!last || e.created_at > last.created_at) last = e;
+  }
+  return last;
 }
 
 /**
@@ -93,6 +106,35 @@ export async function printCustomerStatement(
       : isAr
       ? "كل الحساب"
       : "Tüm Kayıtlar";
+
+  const lastPay = options.highlightLastPayment ? findLastPayment(allEntries) : null;
+  const lastPayHtml = options.highlightLastPayment
+    ? lastPay
+      ? `<div class="last-pay">
+          <div class="last-pay-label">${isAr ? "آخر دفعة" : "SON ÖDEME (TAHSİLAT)"}</div>
+          <div class="last-pay-text">${
+            isAr
+              ? `تم استلام دفعة بمبلغ <span class="ltr-num last-pay-amt">${escapeHtml(
+                  formatWesternAmount(-lastPay.signed_amount_kurus)
+                )}</span> بتاريخ <span class="ltr-num last-pay-date">${escapeHtml(
+                  formatWesternDateOnly(lastPay.created_at)
+                )}</span>`
+              : `<span class="ltr-num last-pay-date">${escapeHtml(
+                  formatWesternDateOnly(lastPay.created_at)
+                )}</span> tarihinde <span class="ltr-num last-pay-amt">${escapeHtml(
+                  formatWesternAmount(-lastPay.signed_amount_kurus)
+                )}</span> tutarında ödeme yapılmıştır.`
+          }</div>
+          <div class="last-pay-sub">${
+            isAr
+              ? "الجدول أدناه يبدأ من تاريخ آخر دفعة"
+              : "Aşağıdaki liste son ödeme tarihinden itibaren başlar."
+          }</div>
+        </div>`
+      : `<div class="last-pay last-pay-none">${
+          isAr ? "لا توجد دفعات مسجلة لهذا العميل" : "Bu müşteri için kayıtlı ödeme bulunmuyor."
+        }</div>`
+    : "";
 
   const rowsHtml = entries
     .map((e) => {
@@ -249,6 +291,21 @@ export async function printCustomerStatement(
   }
   .debt { color: #be123c; }
   .credit { color: #047857; }
+  .last-pay {
+    background: #ecfdf5;
+    border: 2.5px solid #10b981;
+    border-radius: 12px;
+    padding: ${isThermal ? "6px 8px" : "14px 18px"};
+    margin-bottom: 16px;
+    text-align: center;
+    page-break-inside: avoid;
+  }
+  .last-pay-none { background: #f1f5f9; border-color: #94a3b8; color: #334155; font-weight: 700; }
+  .last-pay-label { font-size: ${isThermal ? "10px" : "12.5px"}; font-weight: 800; color: #047857; letter-spacing: 0.04em; }
+  .last-pay-text { font-size: ${isThermal ? "12px" : "19px"}; font-weight: 800; color: #064e3b; margin-top: 4px; line-height: 1.5; }
+  .last-pay-amt { color: #047857; font-weight: 900; font-size: ${isThermal ? "13px" : "22px"}; }
+  .last-pay-date { color: #065f46; font-weight: 900; }
+  .last-pay-sub { font-size: ${isThermal ? "9px" : "12px"}; color: #047857; margin-top: 4px; }
   .bottom-totals {
     margin-top: 14px;
     padding: 12px 16px;
@@ -299,6 +356,8 @@ export async function printCustomerStatement(
           </div>`
         : `<div style="margin-bottom:8px;"><strong>${escapeHtml(customer.full_name)}</strong></div>`
     }
+
+    ${lastPayHtml}
 
     <table>
       <thead>

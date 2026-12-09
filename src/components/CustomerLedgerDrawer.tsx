@@ -18,7 +18,7 @@ import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
 import { buildWhatsAppReminderMessage, openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
-import { filterEntriesByDate, printCustomerStatement, type StatementLanguage } from "../lib/printer";
+import { filterEntriesByDate, findLastPayment, printCustomerStatement, type StatementLanguage } from "../lib/printer";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type {
   CustomerBalance,
@@ -93,7 +93,7 @@ export function CustomerLedgerDrawer({
   const [pdfLang, setPdfLang] = useState<StatementLanguage>("tr");
   const [pdfStartDate, setPdfStartDate] = useState("");
   const [pdfEndDate, setPdfEndDate] = useState("");
-  const [pdfPreset, setPdfPreset] = useState<"all" | "1m" | "3m" | "5m" | "1y" | "custom">("all");
+  const [pdfPreset, setPdfPreset] = useState<"all" | "1m" | "3m" | "5m" | "1y" | "lastpay" | "custom">("all");
 
   // WhatsApp language & target chooser (App vs Google Chrome)
   const [waLang, setWaLang] = useState<WhatsAppLanguage>("ar");
@@ -454,10 +454,19 @@ export function CustomerLedgerDrawer({
     }
   };
 
-  const applyQuickPdfRange = (preset: "all" | "1m" | "3m" | "5m" | "1y") => {
+  // Son tahsilat (ödeme) kaydı: "Son tahsilattan bu yana" seçeneği için
+  const lastPayment = useMemo(() => findLastPayment(entries), [entries]);
+
+  const applyQuickPdfRange = (preset: "all" | "1m" | "3m" | "5m" | "1y" | "lastpay") => {
     setPdfPreset(preset);
     if (preset === "all") {
       setPdfStartDate("");
+      setPdfEndDate("");
+      return;
+    }
+    if (preset === "lastpay") {
+      // Son tahsilat gününden bugüne (tahsilat günü dahil)
+      setPdfStartDate(lastPayment ? lastPayment.created_at.slice(0, 10) : "");
       setPdfEndDate("");
       return;
     }
@@ -1067,6 +1076,7 @@ export function CustomerLedgerDrawer({
                       ["3m", "Son 3 Ay"],
                       ["5m", "Son 5 Ay"],
                       ["1y", "Son 1 Yıl"],
+                      ["lastpay", "Son Tahsilattan Bu Yana"],
                     ] as const
                   ).map(([key, lbl]) => (
                     <button
@@ -1109,6 +1119,19 @@ export function CustomerLedgerDrawer({
                     />
                   </div>
                 </div>
+                {pdfPreset === "lastpay" && (
+                  <div
+                    className={`mb-2 rounded-lg border px-3 py-2 text-[11px] font-bold ${
+                      lastPayment
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                        : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                    }`}
+                  >
+                    {lastPayment
+                      ? `Son tahsilat: ${new Date(lastPayment.created_at).toLocaleDateString("tr-TR")} · ${formatKurusToTL(-lastPayment.signed_amount_kurus)}`
+                      : "Bu müşterinin kayıtlı tahsilatı yok; tüm kayıtlar listelenir."}
+                  </div>
+                )}
                 <div className="mt-2 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
                   Seçilen aralıkta <strong>{pdfFilteredCount}</strong> hareket bulundu.
                 </div>
@@ -1136,6 +1159,7 @@ export function CustomerLedgerDrawer({
                         language: pdfLang,
                         startDate: pdfStartDate || undefined,
                         endDate: pdfEndDate || undefined,
+                        highlightLastPayment: pdfPreset === "lastpay",
                       }
                     );
                     if (savedPath) {
