@@ -8,6 +8,15 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.3",
+    date: "20.12.2026",
+    items: [
+      "80mm Fiş tuşu çalışıyor: borcu yazdıktan sonra F8'e basın, fiş önizleme açılmadan doğrudan yazıcıdan çıkar. İlk basışta yazıcıyı bir kez seçersiniz.",
+      "F8 defterde seçili satırın fişini basar; ok tuşlarıyla eski bir kaydı seçip onun fişini de alabilirsiniz.",
+      "Excel tuşu çalışıyor (F9): dosya İndirilenler > VeresiyePro_Excel klasörüne kaydedilir ve Excel'de açılır.",
+    ],
+  },
+  {
     version: "v1.8.2",
     date: "09.12.2026",
     items: [

@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { useAutoSaveDraft } from "../hooks/useAutoSaveDraft";
-import type { CustomerBalance, PaymentMethod, UserSummary } from "../types/domain";
+import type { CustomerBalance, LedgerEntryRecord, PaymentMethod, UserSummary } from "../types/domain";
 
 export interface CollectionDraftPayload {
   customerId: string;
@@ -20,7 +20,7 @@ interface CollectionModalProps {
   preselectedCustomerId?: string | null;
   initialDraft?: CollectionDraftPayload | null;
   onClose: () => void;
-  onCommitted: () => void;
+  onCommitted: (entry: LedgerEntryRecord) => void;
 }
 
 export function CollectionModal({
@@ -80,7 +80,7 @@ export function CollectionModal({
 
     setSaving(true);
     try {
-      await api.recordCollection({
+      const entry = await api.recordCollection({
         shop_id: shopId,
         customer_id: customerId,
         amount_kurus: kurus,
@@ -90,7 +90,7 @@ export function CollectionModal({
         device_id: deviceId,
       });
       await api.discardDraft(draftKey);
-      onCommitted();
+      onCommitted(entry);
     } catch (err) {
       setError(String(err));
       setSaving(false);
@@ -102,7 +102,7 @@ export function CollectionModal({
     setError(null);
     setSaving(true);
     try {
-      await api.writeOffSmallChange({
+      const entry = await api.writeOffSmallChange({
         shop_id: shopId,
         customer_id: selectedCustomer.customer_id,
         actor_user_id: activeUser.id,
@@ -110,7 +110,7 @@ export function CollectionModal({
         max_abs_kurus: 500, // max 5,00 TL
       });
       await api.discardDraft(draftKey);
-      onCommitted();
+      onCommitted(entry);
     } catch (err) {
       setError(String(err));
       setSaving(false);

@@ -23,6 +23,7 @@ import {
 import { api } from "./lib/api";
 import { formatDateTR, formatKurusToTL } from "./lib/format";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "./lib/updater";
+import { getReceiptPrinter, printEntryReceipt, setReceiptPrinter } from "./lib/receipt";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { DashboardCards } from "./components/DashboardCards";
 import { CustomerModal, type CustomerDraftPayload } from "./components/CustomerModal";
@@ -35,6 +36,7 @@ import { ImportWizardModal } from "./components/ImportWizardModal";
 import { ReportsModal } from "./components/ReportsModal";
 import { UpdateModal, CURRENT_APP_VERSION } from "./components/UpdateModal";
 import { BackupRestoreModal } from "./components/BackupRestoreModal";
+import { ReceiptPrinterModal } from "./components/ReceiptPrinterModal";
 import { StatisticsModal } from "./components/StatisticsModal";
 import type {
   AuthSessionView,
@@ -42,6 +44,7 @@ import type {
   CustomerFilter,
   DashboardSummary,
   DraftRecord,
+  LedgerEntryRecord,
   SessionContext,
   SyncStatusInfo,
 } from "./types/domain";
@@ -56,7 +59,8 @@ type ActiveModal =
   | { kind: "backup_restore" }
   | { kind: "update_center" }
   | { kind: "reports" }
-  | { kind: "statistics" };
+  | { kind: "statistics" }
+  | { kind: "receipt_printer"; entry: LedgerEntryRecord | null };
 
 type CustomerSortKey =
   | "last_tx_desc"
@@ -130,6 +134,41 @@ export function App() {
     setToast(msg);
     window.setTimeout(() => setToast(null), 3500);
   }, []);
+
+  // Fiş sonucu müşteri defterinin üstünde de görünsün diye ayrı, sabit bir bildirim.
+  const [receiptNotice, setReceiptNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const receiptNoticeTimer = useRef<number | undefined>(undefined);
+  const receiptBusyRef = useRef(false);
+  // Ana ekranda az önce yazılan kayıt: F8 bunun fişini basar.
+  const lastEntryRef = useRef<LedgerEntryRecord | null>(null);
+
+  const showReceiptNotice = useCallback((ok: boolean, text: string) => {
+    window.clearTimeout(receiptNoticeTimer.current);
+    setReceiptNotice({ ok, text });
+    receiptNoticeTimer.current = window.setTimeout(() => setReceiptNotice(null), ok ? 4000 : 8000);
+  }, []);
+
+  /** Fişi doğrudan basar; yazıcı seçilmemişse ya da artık yoksa önce yazıcıyı seçtirir. */
+  const requestReceipt = useCallback(
+    async (entry: LedgerEntryRecord) => {
+      if (receiptBusyRef.current) return;
+      receiptBusyRef.current = true;
+      try {
+        const printer = getReceiptPrinter();
+        const installed = await api.listPrinters();
+        if (!printer || !installed.some((p) => p.name === printer)) {
+          setModal({ kind: "receipt_printer", entry });
+          return;
+        }
+        showReceiptNotice(true, await printEntryReceipt(sessionCtx?.shop_name ?? "", entry, printer));
+      } catch (err) {
+        showReceiptNotice(false, `Fiş yazdırılamadı: ${String(err)}`);
+      } finally {
+        receiptBusyRef.current = false;
+      }
+    },
+    [sessionCtx?.shop_name, showReceiptNotice]
+  );
 
   const openCustomerPage = useCallback((customerId: string) => {
     searchInputRef.current?.blur();
@@ -230,6 +269,11 @@ export function App() {
     });
   }, [sortedCustomers.length]);
 
+  // Başka müşteriye geçilince "az önce yazılan" kayıt unutulur (yanlış kişinin fişi çıkmasın).
+  useEffect(() => {
+    lastEntryRef.current = null;
+  }, [searchQuery, selectedIndex, drawerCustomerId, filter, sortBy]);
+
   // Smoothly scroll highlighted customer row into view when using ↑ / ↓ keys!
   useEffect(() => {
     if (!drawerCustomerId && modal.kind === "none") {
@@ -326,6 +370,16 @@ export function App() {
         if (!authSession) return;
         setModal({ kind: "customer", editing: null });
       },
+      // Defter açıkken F8 / F9'u CustomerLedgerDrawer işler (seçili satırı o bilir).
+      onReceipt: () => {
+        if (!authSession || modal.kind !== "none" || drawerCustomerId) return;
+        if (lastEntryRef.current) void requestReceipt(lastEntryRef.current);
+        else showReceiptNotice(false, "Fiş için önce müşterinin defterine girin (Enter), sonra F8'e basın.");
+      },
+      onExcel: () => {
+        if (!authSession || modal.kind !== "none" || drawerCustomerId) return;
+        showReceiptNotice(false, "Excel için önce müşterinin defterine girin (Enter), sonra F9'a basın.");
+      },
       onEscape: () => {
         if (modal.kind !== "none") {
           setModal({ kind: "none" });
@@ -339,7 +393,7 @@ export function App() {
         }
       },
     }),
-    [authSession, sortedCustomers.length, drawerCustomerId, highlightedCustomer, modal.kind, searchQuery, focusSearchBox]
+    [authSession, sortedCustomers.length, drawerCustomerId, highlightedCustomer, modal.kind, searchQuery, focusSearchBox, requestReceipt, showReceiptNotice]
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -925,10 +979,11 @@ export function App() {
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
-          onCommitted={async () => {
+          onCommitted={async (entry) => {
             setModal({ kind: "none" });
             await reloadAll(true);
-            showToast("Borç kaydedildi ve anlık yedek alındı.");
+            lastEntryRef.current = entry;
+            showToast("Borç kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.");
           }}
         />
       )}
@@ -942,10 +997,11 @@ export function App() {
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
-          onCommitted={async () => {
+          onCommitted={async (entry) => {
             setModal({ kind: "none" });
             await reloadAll(true);
-            showToast("Tahsilat kaydedildi ve anlık yedek alındı.");
+            lastEntryRef.current = entry;
+            showToast("Tahsilat kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.");
           }}
         />
       )}
@@ -1012,6 +1068,31 @@ export function App() {
         />
       )}
 
+      {modal.kind === "receipt_printer" && (
+        <ReceiptPrinterModal
+          willPrint={modal.entry !== null}
+          onSelect={(printer) => {
+            const entry = modal.entry;
+            setReceiptPrinter(printer);
+            setModal({ kind: "none" });
+            if (entry) void requestReceipt(entry);
+            else showReceiptNotice(true, `Fiş yazıcısı seçildi: ${printer}`);
+          }}
+          onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+
+      {receiptNotice && (
+        <div
+          role="status"
+          className={`fixed bottom-24 left-1/2 z-[60] max-w-xl -translate-x-1/2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${
+            receiptNotice.ok ? "bg-emerald-700" : "bg-red-700"
+          }`}
+        >
+          {receiptNotice.text}
+        </div>
+      )}
+
       {drawerCustomer && (
         <CustomerLedgerDrawer
           shopId={sessionCtx.shop_id}
@@ -1028,6 +1109,8 @@ export function App() {
           onEditCustomer={(cust) => setModal({ kind: "customer", editing: cust })}
           onQuickDebt={(cid) => setModal({ kind: "debt", customerId: cid })}
           onQuickCollection={(cid) => setModal({ kind: "collection", customerId: cid })}
+          onPrintReceipt={(entry) => void requestReceipt(entry)}
+          onChooseReceiptPrinter={() => setModal({ kind: "receipt_printer", entry: null })}
           onLedgerChanged={(reloadDrawer = true) => void reloadAll(true, reloadDrawer)}
         />
       )}

@@ -48,13 +48,13 @@ npm run test:core                     # Rust çekirdek birim testleri
 
 ## Uçtan Uca Smoke Test Kontrol Listesi (12 Madde)
 - [ ] **1. Çökme Güvenliği:** `F2` ile borç yazarken "Kaydet"e basmadan Görev Yöneticisi'nden uygulamayı kapat -> tekrar aç -> üstte amber "Kaydedilmemiş İşlem Taslağı Kurtarıldı" bandından **Kaldığın Yerden Devam Et** ile birebir aynı veriyi geri yükle.
-- [ ] **2. Hızlı Kasa Kısayolları:** `F4` (Yeni Müşteri), `Ctrl+K` (Türkçe karakter duyarsız lakap arama: `"kosedeki sukru"` -> `"Köşedeki Şükrü"`), `F2` (Borç), `F3` (Tahsilat), `Esc` (Kapat).
+- [ ] **2. Hızlı Kasa Kısayolları:** `F4` (Yeni Müşteri), `Ctrl+K` (Türkçe karakter duyarsız lakap arama: `"kosedeki sukru"` -> `"Köşedeki Şükrü"`), `F2` (Borç), `F3` (Tahsilat), `F8` (Fiş yazdır), `F9` (Excel), `Esc` (Kapat).
 - [ ] **3. Limit & Kara Liste Uyarısı:** Borç limiti `500 ₺` olan müşteriye `600 ₺` borç yazarken modal içinde kırmızı/amber uyarı bandı görünür.
 - [ ] **4. Kuruş Yuvarlama:** `0,75 ₺` kalan bakiyede `F3` -> **Kuruş Farkını Sıfırla** bakiyeyi `0,00 ₺` yapar.
 - [ ] **5. Immutable Ledger & RBAC:** Kasiyer hesabıyla giriş yap (4 haneli PIN) -> geçmiş kayıtta **İptal Et** görünmez / engellenir; Admin PIN'i ile gir -> neden yazarak **İptal Et** -> bakiye sıfırlanır, eski kayıt silinmeden üstü çizili kalır.
 - [ ] **6. Veri Aktarım & Geri Alma:** **Veri Aktar** -> **Örnek Şablon İndir** -> aynı dosyayı yükle -> sütunların otomatik eşleştiğini gör -> aktar -> **Tek Tık Geri Al** ile tüm devir bakiyelerini sıfırla.
 - [ ] **7. WhatsApp Hatırlatma:** Müşteri defterinde **WhatsApp Hatırlat** -> `wa.me/905...` Türkçe bakiye mesajıyla açılır.
-- [ ] **8. Excel & Yazıcı:** Müşteri defterinde **Excel (.xlsx)** indir; **80mm Fiş**, **58mm Fiş** ve **A4 / PDF** yazdırma önizlemelerini kontrol et.
+- [ ] **8. Excel & Yazıcı:** Müşteri defterinde `F9` -> Excel dosyası `İndirilenler\VeresiyePro_Excel` içine kaydedilip açılır; `F8` -> seçili satırın fişi (ilk seferde yazıcı seçilir) önizlemesiz basılır.
 - [ ] **9. Kasa Raporları:** **Raporlar** -> tarih aralığında Nakit/Kart/Havale dağılımını ve **Tüm Veriyi Dışa Aktar (.json)** çıktısını doğrula.
 - [ ] **10. Çevrimdışı Senkronizasyon:** İnterneti kes -> borç ekle -> üst barda `Çevrimdışı · X bekliyor` artar -> interneti aç -> **Şimdi Senkronize Et** -> `Senkronize`.
 - [ ] **11. Günlük Yedekleme:** `%APPDATA%\com.operator.veresiyepro\backups\` klasöründe `veresiye_backup_*.db` dosyasının otomatik oluştuğunu doğrula.

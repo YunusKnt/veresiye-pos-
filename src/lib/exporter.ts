@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { api } from "./api";
 import { formatDateTR, formatKurusToTL } from "./format";
 import type { CustomerBalance, LedgerEntryRecord } from "../types/domain";
 
@@ -31,13 +32,14 @@ export function downloadSampleImportTemplate(): void {
 }
 
 /**
- * Exports a customer's complete immutable account statement ("Hesap Ekstresi") as .xlsx.
+ * Müşterinin hesap ekstresini .xlsx olarak İndirilenler\VeresiyePro_Excel klasörüne
+ * kaydeder, Excel'de açar ve dosya yolunu döndürür.
  */
-export function exportCustomerStatementXlsx(
+export async function exportCustomerStatementXlsx(
   shopName: string,
   customer: CustomerBalance,
   entries: LedgerEntryRecord[]
-): void {
+): Promise<string> {
   const rows = entries.map((e) => ({
     Tarih: formatDateTR(e.created_at),
     "İşlem Türü": e.entry_type.toUpperCase(),
@@ -64,7 +66,12 @@ export function exportCustomerStatementXlsx(
   XLSX.utils.book_append_sheet(wb, ws, "Hesap Ekstresi");
 
   const safeName = customer.full_name.replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ]+/g, "_");
-  XLSX.writeFile(wb, `Ekstre_${safeName}.xlsx`);
+  // Saat eki: önceki dosya Excel'de açıkken de (kilitliyken) yenisi kaydedilebilsin.
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  const base64 = XLSX.write(wb, { type: "base64", bookType: "xlsx" }) as string;
+  return api.saveExcelAndOpen(`Ekstre_${safeName}_${stamp}.xlsx`, base64);
 }
 
 export function downloadFullShopJson(jsonText: string, shopName: string): void {

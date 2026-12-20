@@ -5,6 +5,8 @@ interface ShortcutHandlers {
   onQuickDebt: () => void;
   onQuickCollection: () => void;
   onNewCustomer: () => void;
+  onReceipt: () => void;
+  onExcel: () => void;
   onEscape: () => void;
 }
 
@@ -13,6 +15,7 @@ interface ShortcutHandlers {
  * Ctrl+K -> Instant Search
  * F2/F5  -> Quick Debt (Hızlı Borç Ekle) — F5 Veresiye 5 alışkanlığı
  * F3/F6  -> Quick Collection (Hızlı Tahsilat Al) — F6 Veresiye 5 alışkanlığı
+ * F8 / F9 -> Fiş yazdır / Excel (müşteri defterinde CustomerLedgerDrawer, ana ekranda App işler)
  * Backspace (boş alanda) -> Esc gibi geri
  * F5 / Ctrl+R programı yenilemez (yazılan tutar kaybolmasın)
  * F4     -> New Customer (Yeni Müşteri)
@@ -48,6 +51,14 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
       if (e.key === "F4") {
         e.preventDefault();
         handlers.onNewCustomer();
+        return;
+      }
+
+      if (e.key === "F8" || e.key === "F9") {
+        e.preventDefault();
+        if (e.repeat) return; // tuş basılı kalırsa üst üste fiş basma
+        if (e.key === "F8") handlers.onReceipt();
+        else handlers.onExcel();
         return;
       }
 

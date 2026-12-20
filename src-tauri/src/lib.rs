@@ -8,6 +8,7 @@ pub mod exa_import;
 pub mod ledger;
 pub mod migration;
 pub mod models;
+pub mod receipt;
 pub mod reports;
 pub mod sync;
 
@@ -179,6 +180,9 @@ pub fn run() {
             commands::detect_cloud_drive_dir,
             commands::open_pdf_folder,
             commands::save_html_as_pdf,
+            commands::save_excel_and_open,
+            commands::list_printers,
+            commands::print_receipt,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

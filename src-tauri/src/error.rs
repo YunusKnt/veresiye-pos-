@@ -27,6 +27,9 @@ pub enum AppError {
     #[error("Cokme guvenligi dogrulama hatasi: {0}")]
     CrashSafety(String),
 
+    #[error("{0}")]
+    Printer(String),
+
     #[error("Kilit hatasi: veritabani baglantisi alinamadi")]
     LockPoisoned,
 }

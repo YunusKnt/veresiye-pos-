@@ -81,6 +81,20 @@ export interface ExaImportResult {
   total_receivable_kurus: number;
 }
 
+export interface PrinterInfo {
+  name: string;
+  is_default: boolean;
+}
+
+export interface ReceiptLine {
+  kind: "center" | "row" | "rule";
+  left?: string;
+  right?: string;
+  /** Punto */
+  size?: number;
+  bold?: boolean;
+}
+
 export const api = {
   getDbHealth: () => invoke<DbHealthStatus>("get_db_health"),
   getSessionContext: () => invoke<SessionContext>("get_session_context"),
@@ -294,6 +308,11 @@ export const api = {
   openPdfFolder: () => invoke<string>("open_pdf_folder"),
   saveHtmlAsPdf: (filename: string, htmlContent: string) =>
     invoke<string>("save_html_as_pdf", { filename, htmlContent }),
+  saveExcelAndOpen: (filename: string, fileBase64: string) =>
+    invoke<string>("save_excel_and_open", { filename, fileBase64 }),
+  listPrinters: () => invoke<PrinterInfo[]>("list_printers"),
+  printReceipt: (printer: string, title: string, lines: ReceiptLine[]) =>
+    invoke<void>("print_receipt", { printer, title, lines }),
   openWhatsAppTarget: (url: string, mode: "app" | "chrome") =>
     invoke<string>("open_whatsapp_target", { url, mode }),
   listLocalBackups: () => invoke<BackupFileInfo[]>("list_local_backups"),

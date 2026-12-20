@@ -3,7 +3,7 @@ import { AlertOctagon, Plus, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { useAutoSaveDraft } from "../hooks/useAutoSaveDraft";
-import type { CustomerBalance, LedgerItemInput, UserSummary } from "../types/domain";
+import type { CustomerBalance, LedgerEntryRecord, LedgerItemInput, UserSummary } from "../types/domain";
 
 interface LineDraft {
   productName: string;
@@ -36,7 +36,7 @@ interface DebtModalProps {
   preselectedCustomerId?: string | null;
   initialDraft?: DebtDraftPayload | null;
   onClose: () => void;
-  onCommitted: () => void;
+  onCommitted: (entry: LedgerEntryRecord) => void;
 }
 
 export function DebtModal({
@@ -150,7 +150,7 @@ export function DebtModal({
 
     setSaving(true);
     try {
-      await api.recordDebt({
+      const entry = await api.recordDebt({
         shop_id: shopId,
         customer_id: customerId,
         amount_kurus: amountKurus,
@@ -160,7 +160,7 @@ export function DebtModal({
         device_id: deviceId,
       });
       await api.discardDraft(draftKey);
-      onCommitted();
+      onCommitted(entry);
     } catch (err) {
       setError(String(err));
       setSaving(false);

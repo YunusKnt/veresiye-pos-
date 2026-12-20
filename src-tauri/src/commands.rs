@@ -19,6 +19,7 @@ use crate::models::{
     SessionContext, UpdateCustomerInput, UpsertDraftInput, UserSummary, VoidEntryInput,
     WriteOffSmallChangeInput,
 };
+use crate::receipt::{self, PrinterInfo, ReceiptLine};
 use crate::reports::{self, PeriodReport};
 use crate::sync::{self, SyncConfigInput, SyncRunResult, SyncStatusInfo};
 
@@ -506,15 +507,19 @@ pub fn detect_cloud_drive_dir() -> AppResult<Option<String>> {
 }
 
 fn resolve_pdf_output_dir() -> PathBuf {
+    resolve_downloads_subdir("VeresiyePro_PDFler")
+}
+
+fn resolve_downloads_subdir(name: &str) -> PathBuf {
     let base = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
     let downloads = base.join("Downloads");
     let target = if downloads.exists() {
-        downloads.join("VeresiyePro_PDFler")
+        downloads.join(name)
     } else {
-        base.join("VeresiyePro_PDFler")
+        base.join(name)
     };
     let _ = std::fs::create_dir_all(&target);
     target
@@ -642,4 +647,43 @@ pub fn save_html_as_pdf(filename: String, html_content: String) -> AppResult<Str
         std::fs::write(&html_fallback, html_content.as_bytes())?;
         Ok(html_fallback.to_string_lossy().to_string())
     }
+}
+
+/// Arayüzde üretilen .xlsx dosyasını `İndirilenler\\VeresiyePro_Excel` klasörüne yazar ve Excel'de açar.
+/// (Tauri penceresinde tarayıcı usulü indirme görünmediği için dosya burada kaydedilir.)
+#[tauri::command(async)]
+pub fn save_excel_and_open(filename: String, file_base64: String) -> AppResult<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(file_base64.as_bytes())
+        .map_err(|e| AppError::Validation(format!("Excel verisi okunamadı: {e}")))?;
+    let stem: String = filename
+        .trim()
+        .trim_end_matches(".xlsx")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "-_. ".contains(c) { c } else { '_' })
+        .collect();
+    let path = resolve_downloads_subdir("VeresiyePro_Excel").join(format!("{stem}.xlsx"));
+    std::fs::write(&path, bytes)?;
+    if !receipt::open_file(&path) {
+        // Excel kurulu değilse dosyayı klasöründe seçili göster.
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{}", path.to_string_lossy()))
+                .spawn();
+        }
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_printers() -> AppResult<Vec<PrinterInfo>> {
+    receipt::list_printers().map_err(AppError::Printer)
+}
+
+/// Fişi önizleme açmadan doğrudan seçili yazıcıya gönderir.
+#[tauri::command(async)]
+pub fn print_receipt(printer: String, title: String, lines: Vec<ReceiptLine>) -> AppResult<()> {
+    receipt::print_receipt(&printer, &title, &lines).map_err(AppError::Printer)
 }

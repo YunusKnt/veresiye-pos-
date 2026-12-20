@@ -10,6 +10,7 @@ import {
   MinusCircle,
   PlusCircle,
   Printer,
+  Settings2,
   Trash2,
   UserCog,
   X,
@@ -39,6 +40,8 @@ interface CustomerLedgerDrawerProps {
   onEditCustomer: (customer: CustomerBalance) => void;
   onQuickDebt: (customerId: string) => void;
   onQuickCollection: (customerId: string) => void;
+  onPrintReceipt: (entry: LedgerEntryRecord) => void;
+  onChooseReceiptPrinter: () => void;
   onLedgerChanged: (reloadDrawer?: boolean) => void;
 }
 
@@ -65,6 +68,8 @@ export function CustomerLedgerDrawer({
   onEditCustomer,
   onQuickDebt,
   onQuickCollection,
+  onPrintReceipt,
+  onChooseReceiptPrinter,
   onLedgerChanged,
 }: CustomerLedgerDrawerProps) {
   const [entries, setEntries] = useState<LedgerEntryRecord[]>([]);
@@ -164,6 +169,12 @@ export function CustomerLedgerDrawer({
       return Math.min(prev, visibleEntries.length - 1);
     });
   }, [visibleEntries.length]);
+
+  // Yeni kayıt gelince en üst satırı seç: F8 yeni yazılan borcun fişini bassın.
+  const newestEntryId = visibleEntries[0]?.id;
+  useEffect(() => {
+    setSelectedRowIdx(0);
+  }, [newestEntryId]);
 
   const displayedEntries = useMemo(
     () => visibleEntries.slice(0, visibleLimit),
@@ -341,11 +352,44 @@ export function CustomerLedgerDrawer({
     }
   };
 
+  // F8: seçili satırın (yeni borç yazınca o satırın) fişini doğrudan yazdırır.
+  const handlePrintReceipt = useCallback(() => {
+    setError(null);
+    if (quickSubmitLockRef.current) return;
+    if (quickAmount.trim()) {
+      setError("Yazdığınız tutar henüz kaydedilmedi. Önce Enter ile kaydedin, sonra F8'e basın.");
+      return;
+    }
+    const entry = visibleEntries[selectedRowIdx];
+    if (!entry || entry.is_voided || entry.entry_type === "iptal") {
+      setError("Fiş için geçerli bir borç veya tahsilat satırı seçin.");
+      return;
+    }
+    onPrintReceipt(entry);
+  }, [quickAmount, visibleEntries, selectedRowIdx, onPrintReceipt]);
+
+  const excelBusyRef = useRef(false);
+  const handleExcel = useCallback(async () => {
+    if (excelBusyRef.current) return;
+    excelBusyRef.current = true;
+    setError(null);
+    setInfoMsg("Excel hazırlanıyor...");
+    try {
+      const path = await exportCustomerStatementXlsx(shopName, customer, visibleEntries);
+      setInfoMsg(`Excel dosyası kaydedildi ve açılıyor: ${path}`);
+    } catch (err) {
+      setError(`Excel oluşturulamadı: ${String(err)}`);
+    } finally {
+      excelBusyRef.current = false;
+    }
+  }, [shopName, customer, visibleEntries]);
+
   // Full keyboard control inside Full-Screen Customer Ledger:
   // ArrowDown / ArrowUp / PageDown / PageUp / Home / End -> navigate ALL rows with smooth auto-scroll
   // D / d -> Edit selected entry
   // Delete -> Safely delete selected entry
   // + / Insert -> Quick Debt modal | - -> Quick Collection modal
+  // F8 -> Fiş yazdır | F9 -> Excel (tutar kutusundayken de çalışır)
   // Backspace / Escape -> Return to main customer list
   // Pencereler kapanınca imleç tutar kutusuna döner (klavyeden devam edilebilsin).
   const anyOverlayOpen = modalOpen || !!editingEntry || showPdfOptions || showContactsPicker || showWaChooser;
@@ -369,6 +413,14 @@ export function CustomerLedgerDrawer({
         } else {
           onClose();
         }
+        return;
+      }
+
+      if (e.key === "F8" || e.key === "F9") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === "F8") handlePrintReceipt();
+        else void handleExcel();
         return;
       }
 
@@ -424,6 +476,8 @@ export function CustomerLedgerDrawer({
     onQuickCollection,
     openEditForEntry,
     handleDeleteEntry,
+    handlePrintReceipt,
+    handleExcel,
     customer.customer_id,
   ]);
 
@@ -524,7 +578,7 @@ export function CustomerLedgerDrawer({
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
                 <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
-                  Klavye: [↑↓] Gez · [D] Düzenle · [Del] Sil · [F2/F5/+] Borç · [F3/F6/-] Tahsilat · [Esc/⌫] Geri
+                  Klavye: [↑↓] Gez · [D] Düzenle · [Del] Sil · [F2/F5/+] Borç · [F3/F6/-] Tahsilat · [F8] Fiş · [F9] Excel · [Esc/⌫] Geri
                 </span>
               </div>
             </div>
@@ -568,19 +622,32 @@ export function CustomerLedgerDrawer({
 
             <button
               type="button"
-              onClick={() => exportCustomerStatementXlsx(shopName, customer, visibleEntries)}
+              onClick={() => void handleExcel()}
+              title="Excel'e aktar ve aç (F9)"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> Excel
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> Excel (F9)
             </button>
 
-            <button
-              type="button"
-              onClick={() => printCustomerStatement(shopName, customer, visibleEntries, "thermal_80")}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-            >
-              80mm Fiş
-            </button>
+            <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={handlePrintReceipt}
+                title="Seçili satırın fişini doğrudan yazdır (F8)"
+                className="px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                80mm Fiş (F8)
+              </button>
+              <button
+                type="button"
+                onClick={onChooseReceiptPrinter}
+                title="Fiş yazıcısını değiştir"
+                aria-label="Fiş yazıcısını değiştir"
+                className="border-l border-slate-300 px-1.5 py-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
             <button
               type="button"
