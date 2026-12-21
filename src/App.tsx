@@ -17,6 +17,7 @@ import {
   PlusCircle,
   ShieldCheck,
   Search,
+  Smartphone,
   Sun,
   UserPlus,
 } from "lucide-react";
@@ -37,6 +38,8 @@ import { ReportsModal } from "./components/ReportsModal";
 import { UpdateModal, CURRENT_APP_VERSION } from "./components/UpdateModal";
 import { BackupRestoreModal } from "./components/BackupRestoreModal";
 import { ReceiptPrinterModal } from "./components/ReceiptPrinterModal";
+import { MobileAccessModal } from "./components/MobileAccessModal";
+import { listen } from "@tauri-apps/api/event";
 import { StatisticsModal } from "./components/StatisticsModal";
 import type {
   AuthSessionView,
@@ -60,6 +63,7 @@ type ActiveModal =
   | { kind: "update_center" }
   | { kind: "reports" }
   | { kind: "statistics" }
+  | { kind: "mobile_access" }
   | { kind: "receipt_printer"; entry: LedgerEntryRecord | null };
 
 type CustomerSortKey =
@@ -261,6 +265,24 @@ export function App() {
     void refreshData(activeShopId, filter).catch((err) => setError(String(err)));
   }, [activeShopId, activeSessionId, filter, refreshData]);
 
+  // Telefondan yazılan kayıt bu ekrana da hemen yansısın.
+  const reloadAllRef = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (!activeShopId) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void listen("mobile-data-changed", () => {
+      void reloadAllRef.current?.();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [activeShopId]);
+
   // Keep selectedIndex within bounds whenever sortedCustomers changes
   useEffect(() => {
     setSelectedIndex((prev) => {
@@ -444,6 +466,8 @@ export function App() {
     }
   };
 
+  reloadAllRef.current = () => reloadAll(false, true);
+
   const handleSafeFlushAndBackup = async () => {
     try {
       await api.safeFlushAndBackup();
@@ -539,6 +563,16 @@ export function App() {
             >
               <DatabaseBackup className="h-3.5 w-3.5" />
               Yedekle / Yükle
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "mobile_access" })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
+              title="iPhone'dan borç / tahsilat girmek için telefonu bağla"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              Telefondan Bağlan
             </button>
 
             <button
@@ -1066,6 +1100,10 @@ export function App() {
           activeUser={activeUser}
           onClose={() => setModal({ kind: "none" })}
         />
+      )}
+
+      {modal.kind === "mobile_access" && (
+        <MobileAccessModal onClose={() => setModal({ kind: "none" })} />
       )}
 
       {modal.kind === "receipt_printer" && (

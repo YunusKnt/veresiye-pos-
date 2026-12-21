@@ -687,3 +687,24 @@ pub fn list_printers() -> AppResult<Vec<PrinterInfo>> {
 pub fn print_receipt(printer: String, title: String, lines: Vec<ReceiptLine>) -> AppResult<()> {
     receipt::print_receipt(&printer, &title, &lines).map_err(AppError::Printer)
 }
+
+#[tauri::command]
+pub fn mobile_access_info(
+    state: State<'_, crate::mobile::MobileState>,
+) -> AppResult<crate::mobile::MobileAccessInfo> {
+    crate::mobile::access_info(&state)
+}
+
+#[tauri::command(async)]
+pub fn mobile_allow_firewall() -> AppResult<()> {
+    crate::mobile::allow_firewall()
+}
+
+/// Eski telefonların erişimini keser; yeni QR kod gerekir.
+#[tauri::command]
+pub fn mobile_reset_token(
+    state: State<'_, crate::mobile::MobileState>,
+) -> AppResult<crate::mobile::MobileAccessInfo> {
+    crate::mobile::reset_token(&state)?;
+    crate::mobile::access_info(&state)
+}

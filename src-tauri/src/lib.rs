@@ -7,6 +7,7 @@ pub mod error;
 pub mod exa_import;
 pub mod ledger;
 pub mod migration;
+pub mod mobile;
 pub mod models;
 pub mod receipt;
 pub mod reports;
@@ -56,12 +57,20 @@ pub fn run() {
             );
             let _ = backup::ensure_daily_backup(&conn, &backup_dir);
 
+            let token_path = data_dir.join("telefon_anahtari.txt");
+            app.manage(mobile::MobileState {
+                token: Mutex::new(mobile::load_or_create_token(&token_path)),
+                token_path,
+                error: Mutex::new(None),
+            });
+
             app.manage(AppState {
                 conn: Mutex::new(conn),
                 db_path,
                 backup_dir,
                 device_id,
             });
+            mobile::start(app.handle().clone());
 
             // Windows System Tray icon for 1-click reopen
             let open_item =
@@ -183,6 +192,9 @@ pub fn run() {
             commands::save_excel_and_open,
             commands::list_printers,
             commands::print_receipt,
+            commands::mobile_access_info,
+            commands::mobile_reset_token,
+            commands::mobile_allow_firewall,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

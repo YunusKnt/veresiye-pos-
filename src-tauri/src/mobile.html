@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Veresiye">
+<meta name="theme-color" content="#1d4ed8">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>Veresiye</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: -apple-system, system-ui, "Segoe UI", sans-serif; background: #f1f5f9; color: #0f172a; font-size: 16px; }
+  header { position: sticky; top: 0; z-index: 5; background: #1d4ed8; color: #fff; padding: calc(env(safe-area-inset-top) + 10px) 14px 12px; }
+  header .row { display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .sub { font-size: 13px; opacity: .85; margin-top: 2px; }
+  .back { background: rgba(255,255,255,.18); color: #fff; border: 0; border-radius: 10px; padding: 8px 12px; font-size: 16px; font-weight: 600; }
+  .search { width: 100%; margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 0; font-size: 17px; }
+  main { padding: 12px 12px calc(env(safe-area-inset-bottom) + 90px); }
+  .card { background: #fff; border-radius: 14px; padding: 13px 14px; margin-bottom: 8px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .card .name { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card .meta { font-size: 12px; color: #64748b; font-weight: 400; margin-top: 2px; }
+  .debt { color: #be123c; font-weight: 700; white-space: nowrap; }
+  .credit { color: #047857; font-weight: 700; white-space: nowrap; }
+  .zero { color: #64748b; font-weight: 600; white-space: nowrap; }
+  .balance { text-align: center; padding: 16px 10px 6px; }
+  .balance .lbl { font-size: 13px; color: #64748b; font-weight: 600; letter-spacing: .02em; }
+  .balance .val { font-size: 34px; font-weight: 800; margin-top: 2px; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 16px; }
+  .btn { border: 0; border-radius: 14px; padding: 16px 10px; font-size: 18px; font-weight: 700; color: #fff; width: 100%; }
+  .btn:disabled { opacity: .5; }
+  .red { background: #e11d48; } .green { background: #059669; } .blue { background: #1d4ed8; } .gray { background: #e2e8f0; color: #0f172a; }
+  .outline-red { background: #fff; color: #be123c; border: 2px solid #fecdd3; }
+  .entry { background: #fff; border-radius: 12px; padding: 11px 13px; margin-bottom: 7px; display: flex; gap: 10px; align-items: center; }
+  .entry .d { font-size: 13px; color: #64748b; }
+  .entry .n { font-size: 14px; margin-top: 2px; word-break: break-word; }
+  .entry .grow { flex: 1; min-width: 0; }
+  .fab { position: fixed; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 16px); border-radius: 999px; padding: 15px 20px; box-shadow: 0 6px 18px rgba(29,78,216,.35); width: auto; font-size: 16px; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(15,23,42,.5); z-index: 20; display: flex; align-items: flex-end; }
+  .sheet { background: #fff; width: 100%; border-radius: 20px 20px 0 0; padding: 18px 16px calc(env(safe-area-inset-bottom) + 18px); }
+  .sheet h2 { margin: 0 0 4px; font-size: 20px; }
+  .sheet .who { color: #64748b; font-size: 14px; margin-bottom: 12px; }
+  .sheet label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin: 10px 0 5px; }
+  .sheet input { width: 100%; padding: 14px; font-size: 20px; border: 2px solid #cbd5e1; border-radius: 12px; }
+  .sheet input.small { font-size: 17px; }
+  .sheet input:focus { outline: none; border-color: #2563eb; }
+  .chips { display: flex; gap: 8px; }
+  .chip { flex: 1; padding: 11px 0; border-radius: 10px; border: 2px solid #cbd5e1; background: #fff; font-size: 15px; font-weight: 600; }
+  .chip.on { border-color: #059669; background: #ecfdf5; color: #047857; }
+  .row2 { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin-top: 16px; }
+  .msg { padding: 12px 14px; border-radius: 12px; margin-bottom: 10px; font-size: 15px; }
+  .err { background: #fee2e2; color: #991b1b; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 12px); background: #047857; color: #fff; padding: 12px 18px; border-radius: 12px; font-weight: 700; z-index: 30; max-width: 92%; text-align: center; }
+  .empty { text-align: center; color: #64748b; padding: 30px 10px; }
+  .tag { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 6px; margin-left: 6px; }
+  .tag.b { background: #ffe4e6; color: #be123c; } .tag.t { background: #d1fae5; color: #047857; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <button class="back" id="backBtn" hidden>‹ Geri</button>
+    <div style="flex:1;min-width:0">
+      <h1 id="title">Veresiye</h1>
+      <div class="sub" id="subtitle"></div>
+    </div>
+  </div>
+  <input class="search" id="search" type="search" placeholder="Müşteri ara..." autocomplete="off">
+</header>
+<main id="main"></main>
+<button class="btn blue fab" id="fab">+ Yeni Müşteri</button>
+<div id="overlay"></div>
+
+<script>
+(function () {
+  "use strict";
+  var params = new URLSearchParams(location.search);
+  var token = params.get("t") || "";
+  try {
+    if (token) localStorage.setItem("vp_token", token);
+    else token = localStorage.getItem("vp_token") || "";
+  } catch (e) {}
+
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { view: "list", customer: null, customers: [], entries: [] };
+  var busy = false;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function money(kurus) {
+    return new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      .format(Math.abs(kurus) / 100) + " ₺";
+  }
+
+  function balanceSpan(kurus) {
+    if (kurus > 0) return el("span", "debt", money(kurus));
+    if (kurus < 0) return el("span", "credit", money(kurus) + " alacak");
+    return el("span", "zero", "0,00 ₺");
+  }
+
+  function dateText(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return iso;
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return p(d.getDate()) + "." + p(d.getMonth() + 1) + "." + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  // "1.250,50" / "1250,5" / "1250.50" / "300" -> kuruş
+  function parseAmount(text) {
+    var s = String(text || "").trim().replace(/\s|₺|tl/gi, "");
+    if (!s) return null;
+    if (s.indexOf(",") >= 0) s = s.replace(/\./g, "").replace(",", ".");
+    else if (!/^\d+\.\d{1,2}$/.test(s)) s = s.replace(/\./g, "");
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+    var k = Math.round(parseFloat(s) * 100);
+    return k > 0 ? k : null;
+  }
+
+  function api(path, body) {
+    var opt = { headers: { "X-Token": token }, cache: "no-store" };
+    if (body) {
+      opt.method = "POST";
+      opt.headers["Content-Type"] = "application/json";
+      opt.body = JSON.stringify(body);
+    }
+    return fetch(path, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(j.error || ("Hata " + r.status));
+        return j;
+      });
+    }, function () {
+      throw new Error("Bilgisayara ulaşılamadı. Dükkândaki bilgisayar ve VeresiyePro açık mı? Dışarıdaysanız telefonda Tailscale açık mı?");
+    });
+  }
+
+  function toast(text) {
+    var t = el("div", "toast", text);
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 2600);
+  }
+
+  function showError(text) {
+    var main = $("main");
+    var old = main.querySelector(".err");
+    if (old) old.remove();
+    main.insertBefore(el("div", "msg err", text), main.firstChild);
+  }
+
+  // ---------- Liste ----------
+  var searchTimer;
+  function loadList() {
+    var q = $("search").value.trim();
+    return api("/api/customers?q=" + encodeURIComponent(q)).then(function (list) {
+      state.customers = list;
+      if (state.view === "list") renderList();
+    }).catch(function (e) { if (state.view === "list") { renderList(); showError(e.message); } });
+  }
+
+  function renderList() {
+    $("backBtn").hidden = true;
+    $("search").hidden = false;
+    $("fab").hidden = false;
+    $("title").textContent = state.shopName || "Veresiye";
+    var total = state.customers.reduce(function (s, c) { return s + Math.max(c.balance_kurus, 0); }, 0);
+    $("subtitle").textContent = state.customers.length + " müşteri · Toplam alacak " + money(total);
+    var main = $("main");
+    main.innerHTML = "";
+    if (!state.customers.length) {
+      main.appendChild(el("div", "empty", $("search").value ? "Bu aramada müşteri yok." : "Henüz müşteri yok."));
+      return;
+    }
+    state.customers.forEach(function (c) {
+      var card = el("div", "card");
+      var name = el("div", "name", c.full_name);
+      var meta = [c.nickname, c.phone].filter(Boolean).join(" · ");
+      if (meta) name.appendChild(el("div", "meta", meta));
+      card.appendChild(name);
+      card.appendChild(balanceSpan(c.balance_kurus));
+      card.onclick = function () { openCustomer(c.customer_id); };
+      main.appendChild(card);
+    });
+  }
+
+  // ---------- Müşteri ----------
+  function openCustomer(id) {
+    state.view = "customer";
+    state.customer = state.customers.filter(function (c) { return c.customer_id === id; })[0] || { customer_id: id, full_name: "", balance_kurus: 0 };
+    state.entries = [];
+    renderCustomer();
+    window.scrollTo(0, 0);
+    history.pushState({ c: id }, "");
+    return loadCustomer();
+  }
+
+  function loadCustomer() {
+    var id = state.customer.customer_id;
+    return api("/api/ledger?customer_id=" + encodeURIComponent(id)).then(function (r) {
+      if (state.view !== "customer" || state.customer.customer_id !== id) return;
+      state.customer = r.customer;
+      state.entries = r.entries;
+      renderCustomer();
+    }).catch(function (e) { if (state.view === "customer") showError(e.message); });
+  }
+
+  function visibleEntries() {
+    return state.entries.filter(function (e) { return !e.is_voided && e.entry_type !== "iptal"; })
+      .sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; });
+  }
+
+  function renderCustomer() {
+    var c = state.customer;
+    $("backBtn").hidden = false;
+    $("search").hidden = true;
+    $("fab").hidden = true;
+    $("title").textContent = c.full_name;
+    $("subtitle").textContent = c.phone || "";
+    var main = $("main");
+    main.innerHTML = "";
+
+    var bal = el("div", "balance");
+    bal.appendChild(el("div", "lbl", c.balance_kurus < 0 ? "MÜŞTERİNİN ALACAĞI" : "GÜNCEL BORÇ"));
+    var v = el("div", "val", money(c.balance_kurus));
+    v.className = "val " + (c.balance_kurus > 0 ? "debt" : c.balance_kurus < 0 ? "credit" : "zero");
+    bal.appendChild(v);
+    main.appendChild(bal);
+
+    var act = el("div", "actions");
+    var b1 = el("button", "btn red", "+ Borç Yaz");
+    var b2 = el("button", "btn green", "− Tahsilat");
+    b1.onclick = function () { entrySheet("debt"); };
+    b2.onclick = function () { entrySheet("collection"); };
+    act.appendChild(b1); act.appendChild(b2);
+    main.appendChild(act);
+
+    var list = visibleEntries();
+    if (!list.length) main.appendChild(el("div", "empty", "Kayıt yok."));
+    list.forEach(function (e) {
+      var isDebt = e.signed_amount_kurus > 0;
+      var row = el("div", "entry");
+      var g = el("div", "grow");
+      var d = el("div", "d", dateText(e.created_at));
+      d.appendChild(el("span", "tag " + (isDebt ? "b" : "t"), isDebt ? "Borç" : "Tahsilat"));
+      g.appendChild(d);
+      var note = (e.note || "").replace("[DÜZENLENDİ]", "").replace("[DUZENLENDI]", "").trim();
+      var items = (e.items || []).map(function (i) { return i.quantity + " x " + i.product_name; }).join(", ");
+      var text = [items, note].filter(Boolean).join(" · ");
+      if (text) g.appendChild(el("div", "n", text));
+      row.appendChild(g);
+      row.appendChild(el("span", isDebt ? "debt" : "credit", money(e.signed_amount_kurus)));
+      row.onclick = function () { entrySheet("edit", e); };
+      main.appendChild(row);
+    });
+  }
+
+  // ---------- Pencereler ----------
+  function closeSheet() { $("overlay").innerHTML = ""; }
+
+  function sheet(build) {
+    closeSheet();
+    var bg = el("div", "sheet-bg");
+    var sh = el("div", "sheet");
+    bg.appendChild(sh);
+    bg.onclick = function (ev) { if (ev.target === bg && !busy) closeSheet(); };
+    build(sh);
+    $("overlay").appendChild(bg);
+    var first = sh.querySelector("input");
+    if (first) setTimeout(function () { first.focus(); }, 60);
+  }
+
+  function field(sh, label, attrs) {
+    sh.appendChild(el("label", null, label));
+    var i = el("input");
+    for (var k in attrs) i.setAttribute(k, attrs[k]);
+    sh.appendChild(i);
+    return i;
+  }
+
+  function submit(btn, errBox, run) {
+    if (busy) return;
+    busy = true; btn.disabled = true; errBox.hidden = true;
+    run().then(function (msg) {
+      busy = false; closeSheet(); toast(msg);
+      return Promise.all([loadCustomer(), loadList()]);
+    }).catch(function (e) {
+      busy = false; btn.disabled = false;
+      errBox.textContent = e.message; errBox.hidden = false;
+    });
+  }
+
+  function entrySheet(kind, entry) {
+    var c = state.customer;
+    var isEdit = kind === "edit";
+    var isDebt = isEdit ? entry.signed_amount_kurus > 0 : kind === "debt";
+    sheet(function (sh) {
+      sh.appendChild(el("h2", null, isEdit ? (isDebt ? "Borcu Düzenle" : "Tahsilatı Düzenle") : isDebt ? "Borç Yaz" : "Tahsilat Al"));
+      sh.appendChild(el("div", "who", c.full_name + (isEdit ? " · " + dateText(entry.created_at) : "")));
+      var err = el("div", "msg err"); err.hidden = true; sh.appendChild(err);
+      var amount = field(sh, "Tutar (₺)", { inputmode: "decimal", placeholder: "Örn: 145,50", autocomplete: "off" });
+      if (isEdit) amount.value = (Math.abs(entry.signed_amount_kurus) / 100).toFixed(2).replace(".", ",");
+      var method = isEdit ? entry.payment_method : "nakit";
+      if (!isDebt) {
+        sh.appendChild(el("label", null, "Ödeme şekli"));
+        var chips = el("div", "chips");
+        [["nakit", "Nakit"], ["kart", "Kart"], ["havale", "Havale"]].forEach(function (m) {
+          var b = el("button", "chip" + (method === m[0] ? " on" : ""), m[1]);
+          b.type = "button";
+          b.onclick = function () {
+            method = m[0];
+            Array.prototype.forEach.call(chips.children, function (x) { x.classList.remove("on"); });
+            b.classList.add("on");
+          };
+          chips.appendChild(b);
+        });
+        sh.appendChild(chips);
+      }
+      var note = field(sh, "Açıklama (isteğe bağlı)", { "class": "small", autocomplete: "off", enterkeyhint: "done" });
+      if (isEdit) note.value = (entry.note || "").replace("[DÜZENLENDİ]", "").replace("[DUZENLENDI]", "").trim();
+
+      var row = el("div", "row2");
+      var cancel = el("button", "btn gray", "Vazgeç");
+      cancel.onclick = function () { if (!busy) closeSheet(); };
+      var ok = el("button", "btn " + (isDebt ? "red" : "green"), isEdit ? "Kaydet" : isDebt ? "Borcu Kaydet" : "Tahsilatı Kaydet");
+      row.appendChild(cancel); row.appendChild(ok);
+      sh.appendChild(row);
+
+      var go = function () {
+        var k = parseAmount(amount.value);
+        if (!k) { err.textContent = "Geçerli bir tutar yazın."; err.hidden = false; amount.focus(); return; }
+        submit(ok, err, function () {
+          if (isEdit) {
+            return api("/api/edit", { entry_id: entry.id, amount_kurus: k, note: note.value, method: isDebt ? null : method })
+              .then(function () { return "Kayıt düzenlendi"; });
+          }
+          return api(isDebt ? "/api/debt" : "/api/collection", { customer_id: c.customer_id, amount_kurus: k, note: note.value, method: method })
+            .then(function () { return money(k) + (isDebt ? " borç yazıldı" : " tahsilat alındı"); });
+        });
+      };
+      ok.onclick = go;
+      amount.onkeydown = note.onkeydown = function (ev) { if (ev.key === "Enter") { ev.preventDefault(); go(); } };
+
+      if (isEdit) {
+        var del = el("button", "btn outline-red", "Bu kaydı sil");
+        del.style.marginTop = "12px";
+        del.onclick = function () {
+          if (!confirm(money(entry.signed_amount_kurus) + " tutarındaki kayıt silinsin mi?")) return;
+          submit(del, err, function () {
+            return api("/api/void", { entry_id: entry.id }).then(function () { return "Kayıt silindi"; });
+          });
+        };
+        sh.appendChild(del);
+      }
+    });
+  }
+
+  function customerSheet() {
+    sheet(function (sh) {
+      sh.appendChild(el("h2", null, "Yeni Müşteri"));
+      var err = el("div", "msg err"); err.hidden = true; sh.appendChild(err);
+      var name = field(sh, "Ad Soyad", { "class": "small", autocomplete: "off" });
+      name.value = $("search").value.trim();
+      var phone = field(sh, "Telefon (isteğe bağlı)", { "class": "small", inputmode: "tel", autocomplete: "off" });
+      var row = el("div", "row2");
+      var cancel = el("button", "btn gray", "Vazgeç");
+      cancel.onclick = function () { if (!busy) closeSheet(); };
+      var ok = el("button", "btn blue", "Kaydet");
+      row.appendChild(cancel); row.appendChild(ok);
+      sh.appendChild(row);
+      ok.onclick = function () {
+        if (!name.value.trim()) { err.textContent = "Müşteri adını yazın."; err.hidden = false; return; }
+        if (busy) return;
+        busy = true; ok.disabled = true;
+        api("/api/customer", { full_name: name.value, phone: phone.value }).then(function (c) {
+          busy = false; closeSheet(); toast("Müşteri eklendi");
+          $("search").value = "";
+          state.customers.push(c);
+          openCustomer(c.customer_id);
+          loadList();
+        }).catch(function (e) {
+          busy = false; ok.disabled = false; err.textContent = e.message; err.hidden = false;
+        });
+      };
+    });
+  }
+
+  function backToList() {
+    state.view = "list";
+    closeSheet();
+    renderList();
+    loadList();
+  }
+
+  // ---------- Başlat ----------
+  $("backBtn").onclick = function () { history.back(); };
+  window.onpopstate = function () { if (state.view !== "list") backToList(); };
+  $("fab").onclick = customerSheet;
+  $("search").oninput = function () { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 250); };
+
+  function refresh() {
+    if (document.hidden || $("overlay").innerHTML) return;
+    if (state.view === "list") loadList(); else loadCustomer();
+  }
+  document.addEventListener("visibilitychange", refresh);
+  setInterval(refresh, 20000);
+
+  if (!token) {
+    $("search").hidden = true; $("fab").hidden = true;
+    $("main").appendChild(el("div", "msg err", "Bu telefon bağlı değil. Bilgisayarda VeresiyePro → \"Telefondan Bağlan\" penceresindeki QR kodu kamerayla okutun."));
+    return;
+  }
+  api("/api/info").then(function (i) {
+    state.shopName = i.shop_name;
+    document.title = i.shop_name;
+    renderList();
+    return loadList();
+  }).catch(function (e) { renderList(); showError(e.message); });
+})();
+</script>
+</body>
+</html>

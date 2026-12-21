@@ -86,6 +86,15 @@ export interface PrinterInfo {
   is_default: boolean;
 }
 
+export interface MobileAccessInfo {
+  running: boolean;
+  error: string | null;
+  port: number;
+  token: string;
+  tailscale_url: string | null;
+  lan_url: string | null;
+}
+
 export interface ReceiptLine {
   kind: "center" | "row" | "rule";
   left?: string;
@@ -310,6 +319,9 @@ export const api = {
     invoke<string>("save_html_as_pdf", { filename, htmlContent }),
   saveExcelAndOpen: (filename: string, fileBase64: string) =>
     invoke<string>("save_excel_and_open", { filename, fileBase64 }),
+  mobileAccessInfo: () => invoke<MobileAccessInfo>("mobile_access_info"),
+  mobileAllowFirewall: () => invoke<void>("mobile_allow_firewall"),
+  mobileResetToken: () => invoke<MobileAccessInfo>("mobile_reset_token"),
   listPrinters: () => invoke<PrinterInfo[]>("list_printers"),
   printReceipt: (printer: string, title: string, lines: ReceiptLine[]) =>
     invoke<void>("print_receipt", { printer, title, lines }),

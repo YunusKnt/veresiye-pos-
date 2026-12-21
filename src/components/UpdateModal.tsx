@@ -8,6 +8,15 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.4",
+    date: "21.12.2026",
+    items: [
+      "Telefondan kullanım: üstteki \"Telefondan Bağlan\" düğmesindeki QR kodu iPhone'la okutun. Telefondan müşteri arayabilir, borç yazabilir, tahsilat alabilir, kayıt düzenleyip silebilir ve yeni müşteri ekleyebilirsiniz.",
+      "Tailscale kuruluysa telefon dükkân dışından da bağlanır. Veriler yine yalnızca bu bilgisayarda durur.",
+      "Telefondan yapılan kayıtlar bilgisayar ekranına anında düşer.",
+    ],
+  },
+  {
     version: "v1.8.3",
     date: "20.12.2026",
     items: [
