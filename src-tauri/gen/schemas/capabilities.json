@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Default desktop capabilities for VeresiyePro (WhatsApp shell open, autostart, auto-updater)","local":true,"windows":["main"],"permissions":["core:default","shell:allow-open","autostart:allow-enable","autostart:allow-disable","autostart:allow-is-enabled","updater:default","process:default","process:allow-restart"]}}
