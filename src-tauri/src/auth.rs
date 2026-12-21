@@ -315,6 +315,99 @@ pub fn logout(conn: &mut Connection) -> AppResult<()> {
     Ok(())
 }
 
+fn pin_record(conn: &Connection, user_id: &str) -> AppResult<(Option<String>, String)> {
+    conn.query_row(
+        "SELECT pin_hash, pin_salt FROM users WHERE id = ?1 AND is_active = 1",
+        params![user_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("Kullanici bulunamadi".to_string()))
+}
+
+/// PIN hâlâ ilk kurulumdaki 1234 mü?
+pub fn is_default_pin(conn: &Connection, user_id: &str) -> AppResult<bool> {
+    let (hash, salt) = pin_record(conn, user_id)?;
+    Ok(hash.is_some_and(|h| constant_time_eq(&hash_secret_pbkdf2("1234", &salt), &h)))
+}
+
+pub fn change_pin(
+    conn: &mut Connection,
+    user_id: &str,
+    current_pin: &str,
+    new_pin: &str,
+) -> AppResult<()> {
+    let new_pin = new_pin.trim();
+    if new_pin.len() != 4 || !new_pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err(AppError::Validation("Yeni PIN tam 4 rakam olmalı".to_string()));
+    }
+    if new_pin == "1234" {
+        return Err(AppError::Validation(
+            "1234 herkesin bildiği ilk PIN; başka bir PIN seçin".to_string(),
+        ));
+    }
+    let (hash, salt) = pin_record(conn, user_id)?;
+    let ok = hash.is_some_and(|h| {
+        constant_time_eq(&hash_secret_pbkdf2(current_pin.trim(), &salt), &h)
+    });
+    if !ok {
+        return Err(AppError::Forbidden("Şu anki PIN hatalı".to_string()));
+    }
+    let new_salt = generate_salt_hex();
+    conn.execute(
+        "UPDATE users SET pin_hash = ?1, pin_salt = ?2, updated_at = ?3 WHERE id = ?4",
+        params![hash_secret_pbkdf2(new_pin, &new_salt), new_salt, now_iso8601(), user_id],
+    )?;
+    Ok(())
+}
+
+/// Şifre hâlâ ilk kurulumdaki admin123 mü? (Giriş ekranındaki ipucu yalnızca o zaman görünür.)
+pub fn any_default_password(conn: &Connection) -> AppResult<bool> {
+    let mut stmt =
+        conn.prepare("SELECT password_hash, password_salt FROM users WHERE is_active = 1")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for r in rows {
+        let (h, s) = r?;
+        if constant_time_eq(&hash_secret_pbkdf2("admin123", &s), &h) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn change_password(
+    conn: &mut Connection,
+    user_id: &str,
+    current_password: &str,
+    new_password: &str,
+) -> AppResult<()> {
+    if new_password.chars().count() < 6 {
+        return Err(AppError::Validation("Yeni şifre en az 6 karakter olmalı".to_string()));
+    }
+    if new_password == "admin123" {
+        return Err(AppError::Validation(
+            "admin123 herkesin bildiği ilk şifre; başka bir şifre seçin".to_string(),
+        ));
+    }
+    let (hash, salt): (String, String) = conn
+        .query_row(
+            "SELECT password_hash, password_salt FROM users WHERE id = ?1 AND is_active = 1",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Kullanici bulunamadi".to_string()))?;
+    if !constant_time_eq(&hash_secret_pbkdf2(current_password, &salt), &hash) {
+        return Err(AppError::Forbidden("Şu anki şifre hatalı".to_string()));
+    }
+    let new_salt = generate_salt_hex();
+    conn.execute(
+        "UPDATE users SET password_hash = ?1, password_salt = ?2, updated_at = ?3 WHERE id = ?4",
+        params![hash_secret_pbkdf2(new_password, &new_salt), new_salt, now_iso8601(), user_id],
+    )?;
+    Ok(())
+}
+
 pub fn create_cashier_user(
     conn: &mut Connection,
     input: CreateCashierInput,
@@ -380,4 +473,37 @@ pub fn create_cashier_user(
         email_or_phone: contact.to_string(),
         role: "kasiyer".to_string(),
     })
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn pin_ve_sifre_degisir() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = crate::db::open_crash_safe_db(&dir.path().join("v.db")).unwrap();
+        crate::db::bootstrap_local_shop(&mut conn, "B", "Sahip", "admin@local").unwrap();
+        let uid: String = conn.query_row("SELECT id FROM users LIMIT 1", [], |r| r.get(0)).unwrap();
+
+        assert!(is_default_pin(&conn, &uid).unwrap());
+        assert!(change_pin(&mut conn, &uid, "0000", "5678").is_err());
+        assert!(change_pin(&mut conn, &uid, "1234", "1234").is_err());
+        assert!(change_pin(&mut conn, &uid, "1234", "56a8").is_err());
+        change_pin(&mut conn, &uid, "1234", "5678").unwrap();
+        assert!(!is_default_pin(&conn, &uid).unwrap());
+        assert!(unlock_with_pin(&mut conn, UnlockPinInput { user_id: uid.clone(), pin: "1234".into() }).is_err());
+        unlock_with_pin(&mut conn, UnlockPinInput { user_id: uid.clone(), pin: "5678".into() }).unwrap();
+
+        assert!(any_default_password(&conn).unwrap());
+        assert!(change_password(&mut conn, &uid, "yanlis", "yeniSifre1").is_err());
+        assert!(change_password(&mut conn, &uid, "admin123", "kisa").is_err());
+        change_password(&mut conn, &uid, "admin123", "yeniSifre1").unwrap();
+        assert!(!any_default_password(&conn).unwrap());
+        let login = |p: &str, c: &mut Connection| {
+            login_with_password(c, LoginPasswordInput { email_or_phone: "admin@local".into(), password: p.into() })
+        };
+        assert!(login("admin123", &mut conn).is_err());
+        login("yeniSifre1", &mut conn).unwrap();
+    }
 }

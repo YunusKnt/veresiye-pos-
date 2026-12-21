@@ -112,6 +112,12 @@ export const api = {
   restoreCachedSession: () => invoke<AuthSessionView | null>("restore_cached_session"),
   loginWithPassword: (input: { email_or_phone: string; password: string }) =>
     invoke<AuthSessionView>("login_with_password", { input }),
+  isDefaultPin: (userId: string) => invoke<boolean>("is_default_pin", { userId }),
+  changePin: (userId: string, currentPin: string, newPin: string) =>
+    invoke<void>("change_pin", { userId, currentPin, newPin }),
+  anyDefaultPassword: () => invoke<boolean>("any_default_password"),
+  changePassword: (userId: string, currentPassword: string, newPassword: string) =>
+    invoke<void>("change_password", { userId, currentPassword, newPassword }),
   unlockWithPin: (input: { user_id: string; pin: string }) =>
     invoke<AuthSessionView>("unlock_with_pin", { input }),
   logout: () => invoke<void>("logout"),

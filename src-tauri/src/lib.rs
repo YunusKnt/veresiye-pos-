@@ -195,6 +195,10 @@ pub fn run() {
             commands::mobile_access_info,
             commands::mobile_reset_token,
             commands::mobile_allow_firewall,
+            commands::is_default_pin,
+            commands::change_pin,
+            commands::any_default_password,
+            commands::change_password,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { api } from "../lib/api";
 import type { AuthSessionView, UserSummary } from "../types/domain";
@@ -17,6 +17,17 @@ export function LoginScreen({ shopName, users, onAuthenticated }: LoginScreenPro
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // İlk kurulum PIN'i / şifresi yalnızca hâlâ değiştirilmemişse gösterilir.
+  const [pinIsDefault, setPinIsDefault] = useState(false);
+  const [passwordIsDefault, setPasswordIsDefault] = useState(false);
+  useEffect(() => {
+    if (!selectedUserId) return;
+    api.isDefaultPin(selectedUserId).then(setPinIsDefault).catch(() => setPinIsDefault(false));
+  }, [selectedUserId]);
+  useEffect(() => {
+    api.anyDefaultPassword().then(setPasswordIsDefault).catch(() => setPasswordIsDefault(false));
+  }, []);
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,7 +134,7 @@ export function LoginScreen({ shopName, users, onAuthenticated }: LoginScreenPro
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                4 Haneli PIN (İlk kurulum varsayılanı: 1234)
+                4 Haneli PIN{pinIsDefault ? " (İlk kurulum varsayılanı: 1234)" : ""}
               </label>
               <input
                 type="password"
@@ -163,7 +174,7 @@ export function LoginScreen({ shopName, users, onAuthenticated }: LoginScreenPro
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Şifre (İlk kurulum varsayılanı: admin123)
+                Şifre{passwordIsDefault ? " (İlk kurulum varsayılanı: admin123)" : ""}
               </label>
               <input
                 type="password"

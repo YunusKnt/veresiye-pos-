@@ -52,6 +52,46 @@ pub fn login_with_password(
 }
 
 #[tauri::command]
+pub fn is_default_pin(state: State<'_, AppState>, user_id: String) -> AppResult<bool> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    auth::is_default_pin(&conn, &user_id)
+}
+
+#[tauri::command]
+pub fn change_pin(
+    state: State<'_, AppState>,
+    user_id: String,
+    current_pin: String,
+    new_pin: String,
+) -> AppResult<()> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    auth::change_pin(&mut conn, &user_id, &current_pin, &new_pin)?;
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn any_default_password(state: State<'_, AppState>) -> AppResult<bool> {
+    let conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    auth::any_default_password(&conn)
+}
+
+#[tauri::command]
+pub fn change_password(
+    state: State<'_, AppState>,
+    user_id: String,
+    current_password: String,
+    new_password: String,
+) -> AppResult<()> {
+    let mut conn = state.conn.lock().map_err(|_| AppError::LockPoisoned)?;
+    auth::change_password(&mut conn, &user_id, &current_password, &new_password)?;
+    drop(conn);
+    backup::trigger_background_snapshot(state.db_path.clone(), state.backup_dir.clone());
+    Ok(())
+}
+
+#[tauri::command]
 pub fn unlock_with_pin(
     state: State<'_, AppState>,
     input: UnlockPinInput,

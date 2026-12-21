@@ -8,6 +8,14 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.8.5",
+    date: "21.12.2026",
+    items: [
+      "Yeni \"PIN / Şifre\" düğmesi: kilit PIN'ini ve giriş şifresini değiştirebilirsiniz. İlk kurulumdaki 1234 / admin123 duruyorsa düğme sarı yanar.",
+      "Giriş ekranındaki \"varsayılan: 1234 / admin123\" yazıları, PIN ve şifre değiştirilince artık görünmez.",
+    ],
+  },
+  {
     version: "v1.8.4",
     date: "21.12.2026",
     items: [

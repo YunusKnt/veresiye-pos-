@@ -9,6 +9,7 @@ import {
   DatabaseBackup,
   DownloadCloud,
   FileUp,
+  KeyRound,
   Lock,
   LogOut,
   MinusCircle,
@@ -40,6 +41,7 @@ import { BackupRestoreModal } from "./components/BackupRestoreModal";
 import { ReceiptPrinterModal } from "./components/ReceiptPrinterModal";
 import { MobileAccessModal } from "./components/MobileAccessModal";
 import { listen } from "@tauri-apps/api/event";
+import { SecurityModal } from "./components/SecurityModal";
 import { StatisticsModal } from "./components/StatisticsModal";
 import type {
   AuthSessionView,
@@ -64,6 +66,7 @@ type ActiveModal =
   | { kind: "reports" }
   | { kind: "statistics" }
   | { kind: "mobile_access" }
+  | { kind: "security" }
   | { kind: "receipt_printer"; entry: LedgerEntryRecord | null };
 
 type CustomerSortKey =
@@ -264,6 +267,17 @@ export function App() {
     if (!activeShopId || !activeSessionId) return;
     void refreshData(activeShopId, filter).catch((err) => setError(String(err)));
   }, [activeShopId, activeSessionId, filter, refreshData]);
+
+  // PIN / şifre hâlâ ilk kurulumdaki gibiyse düğme uyarı rengiyle görünür.
+  const [weakLogin, setWeakLogin] = useState(false);
+  const activeUserIdForPin = authSession?.user.id ?? null;
+  const checkWeakLogin = useCallback(() => {
+    if (!activeUserIdForPin) return;
+    Promise.all([api.isDefaultPin(activeUserIdForPin), api.anyDefaultPassword()])
+      .then(([p, w]) => setWeakLogin(p || w))
+      .catch(() => setWeakLogin(false));
+  }, [activeUserIdForPin]);
+  useEffect(checkWeakLogin, [checkWeakLogin]);
 
   // Telefondan yazılan kayıt bu ekrana da hemen yansısın.
   const reloadAllRef = useRef<(() => Promise<void>) | null>(null);
@@ -625,6 +639,19 @@ export function App() {
             >
               <DownloadCloud className="h-3.5 w-3.5" />
               {availableUpdate ? `Güncelle (v${availableUpdate.version})` : "Güncelleme"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "security" })}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                weakLogin
+                  ? "border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200"
+                  : "border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              }`}
+              title={weakLogin ? "PIN veya şifre hâlâ ilk kurulumdaki gibi (1234 / admin123). Değiştirin." : "PIN ve şifreyi değiştir"}
+            >
+              <KeyRound className="h-3.5 w-3.5" /> {weakLogin ? "PIN'i Değiştirin!" : "PIN / Şifre"}
             </button>
 
             <button
@@ -1099,6 +1126,14 @@ export function App() {
           shopName={sessionCtx.shop_name}
           activeUser={activeUser}
           onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+
+      {modal.kind === "security" && authSession && (
+        <SecurityModal
+          userId={authSession.user.id}
+          onClose={() => setModal({ kind: "none" })}
+          onChanged={checkWeakLogin}
         />
       )}
 
