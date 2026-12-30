@@ -81,8 +81,12 @@
   var params = new URLSearchParams(location.search);
   var token = params.get("t") || "";
   try {
-    if (token) localStorage.setItem("vp_token", token);
-    else token = localStorage.getItem("vp_token") || "";
+    if (token) {
+      localStorage.setItem("vp_token", token);
+      if (history.replaceState) history.replaceState(null, "", location.pathname);
+    } else {
+      token = localStorage.getItem("vp_token") || "";
+    }
   } catch (e) {}
 
   var $ = function (id) { return document.getElementById(id); };

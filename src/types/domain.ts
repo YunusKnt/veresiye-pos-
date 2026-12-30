@@ -160,6 +160,14 @@ export interface RollbackImportResult {
   reversed_entries: number;
 }
 
+export interface MonthlyTrendPoint {
+  month_key: string; // YYYY-MM
+  debt_kurus: number;
+  collection_kurus: number;
+  net_kurus: number;
+  tx_count: number;
+}
+
 export interface PeriodReport {
   start_date: string;
   end_date: string;
@@ -169,6 +177,31 @@ export interface PeriodReport {
   card_collection_kurus: number;
   transfer_collection_kurus: number;
   net_change_kurus: number;
+  entry_count: number;
+  collection_rate_pct: number;
+  monthly_trend: MonthlyTrendPoint[];
   top_debtors: CustomerBalance[];
   inactive_debtors: CustomerBalance[];
+}
+
+export interface ReportArchiveItem {
+  id: string;
+  report_type: string;
+  title: string;
+  file_path: string;
+  created_at: string;
+  exists_on_disk: boolean;
+}
+
+export interface ShopSettings {
+  shop_id: string;
+  shop_name: string;
+  shop_name_ar: string;
+  phone: string;
+  address: string;
+  receipt_footer: string;
+}
+
+export interface AppNotifyFn {
+  (message: string, type?: "success" | "error" | "info", filePath?: string): void;
 }

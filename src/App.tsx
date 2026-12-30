@@ -1,31 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowUpDown,
   BarChart3,
   BookOpen,
+  CheckCircle2,
   Cloud,
   CloudOff,
   DatabaseBackup,
   DownloadCloud,
+  ExternalLink,
   FileUp,
+  FolderOpen,
   KeyRound,
+  LayoutDashboard,
   Lock,
   LogOut,
   MinusCircle,
   Moon,
   PieChart,
   PlusCircle,
-  ShieldCheck,
   Search,
+  Settings,
+  ShieldCheck,
   Smartphone,
   Sun,
   UserPlus,
+  X,
 } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 import { formatDateTR, formatKurusToTL } from "./lib/format";
 import { checkForAppUpdate, type AvailableUpdateInfo } from "./lib/updater";
 import { getReceiptPrinter, printEntryReceipt, setReceiptPrinter } from "./lib/receipt";
+import type { ReportDocumentPayload } from "./lib/printer";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { DashboardCards } from "./components/DashboardCards";
 import { CustomerModal, type CustomerDraftPayload } from "./components/CustomerModal";
@@ -40,10 +50,11 @@ import { UpdateModal, CURRENT_APP_VERSION } from "./components/UpdateModal";
 import { BackupRestoreModal } from "./components/BackupRestoreModal";
 import { ReceiptPrinterModal } from "./components/ReceiptPrinterModal";
 import { MobileAccessModal } from "./components/MobileAccessModal";
-import { listen } from "@tauri-apps/api/event";
 import { SecurityModal } from "./components/SecurityModal";
 import { StatisticsModal } from "./components/StatisticsModal";
+import { ReportPreviewModal } from "./components/ReportPreviewModal";
 import type {
+  AppNotifyFn,
   AuthSessionView,
   CustomerBalance,
   CustomerFilter,
@@ -51,6 +62,7 @@ import type {
   DraftRecord,
   LedgerEntryRecord,
   SessionContext,
+  ShopSettings,
   SyncStatusInfo,
 } from "./types/domain";
 
@@ -61,12 +73,12 @@ type ActiveModal =
   | { kind: "customer"; editing: CustomerBalance | null; draft?: CustomerDraftPayload | null }
   | { kind: "sync_settings" }
   | { kind: "import_wizard" }
-  | { kind: "backup_restore" }
+  | { kind: "backup_restore"; initialTab?: "backup" | "archive" }
   | { kind: "update_center" }
   | { kind: "reports" }
   | { kind: "statistics" }
   | { kind: "mobile_access" }
-  | { kind: "security" }
+  | { kind: "security"; initialTab?: "security" | "shop" }
   | { kind: "receipt_printer"; entry: LedgerEntryRecord | null };
 
 type CustomerSortKey =
@@ -75,6 +87,18 @@ type CustomerSortKey =
   | "balance_asc"
   | "name_asc"
   | "name_desc";
+
+interface SmartToast {
+  id: number;
+  message: string;
+  type: "success" | "error" | "info";
+  filePath?: string;
+}
+
+interface PreviewState {
+  doc: ReportDocumentPayload;
+  onExportExcel?: () => Promise<string | void>;
+}
 
 function normalizeTr(input: string): string {
   return input
@@ -104,12 +128,14 @@ export function App() {
     return window.localStorage.getItem("veresiye_theme") === "dark";
   });
   const [sessionCtx, setSessionCtx] = useState<SessionContext | null>(null);
+  const [shopSettings, setShopSettings] = useState<ShopSettings | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionView | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [customers, setCustomers] = useState<CustomerBalance[]>([]);
+  // Master list of ALL customers (prevents filter leaks in modals, stats, and open customer drawer!)
+  const [allCustomers, setAllCustomers] = useState<CustomerBalance[]>([]);
   const [drafts, setDrafts] = useState<DraftRecord[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -117,13 +143,13 @@ export function App() {
   const [sortBy, setSortBy] = useState<CustomerSortKey>("last_tx_desc");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
+  const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [drawerCustomerId, setDrawerCustomerId] = useState<string | null>(null);
   const [ledgerRefreshNonce, setLedgerRefreshNonce] = useState(0);
 
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
-
   const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<SmartToast | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,23 +163,31 @@ export function App() {
     }
   }, [darkMode]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 3500);
+  const notify: AppNotifyFn = useCallback((message, type = "success", filePath) => {
+    const id = Date.now();
+    setToast({ id, message, type, filePath });
+    window.setTimeout(
+      () => setToast((cur) => (cur?.id === id ? null : cur)),
+      filePath ? 9000 : 4000
+    );
   }, []);
 
-  // Fiş sonucu müşteri defterinin üstünde de görünsün diye ayrı, sabit bir bildirim.
+  // Fiş sonucu müşteri defterinin üstünde de görünsün diye ayrı sabit bildirim
   const [receiptNotice, setReceiptNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const receiptNoticeTimer = useRef<number | undefined>(undefined);
   const receiptBusyRef = useRef(false);
-  // Ana ekranda az önce yazılan kayıt: F8 bunun fişini basar.
   const lastEntryRef = useRef<LedgerEntryRecord | null>(null);
 
   const showReceiptNotice = useCallback((ok: boolean, text: string) => {
     window.clearTimeout(receiptNoticeTimer.current);
     setReceiptNotice({ ok, text });
-    receiptNoticeTimer.current = window.setTimeout(() => setReceiptNotice(null), ok ? 4000 : 8000);
+    receiptNoticeTimer.current = window.setTimeout(
+      () => setReceiptNotice(null),
+      ok ? 4000 : 8000
+    );
   }, []);
+
+  const displayShopName = shopSettings?.shop_name || sessionCtx?.shop_name || "VeresiyePro";
 
   /** Fişi doğrudan basar; yazıcı seçilmemişse ya da artık yoksa önce yazıcıyı seçtirir. */
   const requestReceipt = useCallback(
@@ -167,14 +201,17 @@ export function App() {
           setModal({ kind: "receipt_printer", entry });
           return;
         }
-        showReceiptNotice(true, await printEntryReceipt(sessionCtx?.shop_name ?? "", entry, printer));
+        showReceiptNotice(
+          true,
+          await printEntryReceipt(displayShopName, entry, printer, shopSettings?.receipt_footer)
+        );
       } catch (err) {
         showReceiptNotice(false, `Fiş yazdırılamadı: ${String(err)}`);
       } finally {
         receiptBusyRef.current = false;
       }
     },
-    [sessionCtx?.shop_name, showReceiptNotice]
+    [displayShopName, shopSettings?.receipt_footer, showReceiptNotice]
   );
 
   const openCustomerPage = useCallback((customerId: string) => {
@@ -191,34 +228,85 @@ export function App() {
     }, 30);
   }, []);
 
-  const refreshData = useCallback(
-    async (shopId: string, activeFilter: CustomerFilter) => {
-      const [st, s, list, d] = await Promise.all([
-        api.getSyncStatus(shopId),
-        api.getDashboardSummary(shopId),
-        api.listCustomersWithBalances(shopId, "", activeFilter),
-        api.listRecoverableDrafts(),
-      ]);
-      setSyncStatus(st);
-      setSummary(s);
-      setCustomers(list);
-      setDrafts(d);
-    },
-    []
+  const refreshData = useCallback(async (shopId: string) => {
+    const [st, s, list, d, sh] = await Promise.all([
+      api.getSyncStatus(shopId),
+      api.getDashboardSummary(shopId),
+      api.listCustomersWithBalances(shopId, "", "tumu"),
+      api.listRecoverableDrafts(),
+      api.getShopSettings(shopId).catch(() => null),
+    ]);
+    setSyncStatus(st);
+    setSummary(s);
+    setAllCustomers(list);
+    setDrafts(d);
+    if (sh) setShopSettings(sh);
+  }, []);
+
+  // All non-archived customers for modals, statistics, and WhatsApp summary
+  const allActiveCustomers = useMemo(
+    () => allCustomers.filter((c) => c.status !== "arsiv"),
+    [allCustomers]
   );
 
-  // Instant 0ms client-side search + sort (zero SQLite lag while typing!)
+  // Live counts per filter tab
+  const filterCounts = useMemo(() => {
+    const counts: Record<CustomerFilter, number> = {
+      aktif: 0,
+      borclular: 0,
+      limit_asan: 0,
+      vadesi_gecen: 0,
+      kara_liste: 0,
+      arsiv: 0,
+      tumu: allCustomers.length,
+    };
+    for (const c of allCustomers) {
+      if (c.status === "arsiv") {
+        counts.arsiv++;
+      } else {
+        counts.aktif++;
+        if (c.balance_kurus > 0) counts.borclular++;
+        if (c.is_over_limit) counts.limit_asan++;
+        if (c.is_overdue) counts.vadesi_gecen++;
+        if (c.status === "kara_liste") counts.kara_liste++;
+      }
+    }
+    return counts;
+  }, [allCustomers]);
+
+  // Instant 0ms client-side filter + search + sort
   const sortedCustomers = useMemo(() => {
+    const filteredByTab = allCustomers.filter((c) => {
+      switch (filter) {
+        case "tumu":
+          return true;
+        case "borclular":
+          return c.status !== "arsiv" && c.balance_kurus > 0;
+        case "limit_asan":
+          return c.status !== "arsiv" && c.is_over_limit;
+        case "vadesi_gecen":
+          return c.status !== "arsiv" && c.is_overdue;
+        case "kara_liste":
+          return c.status === "kara_liste";
+        case "arsiv":
+          return c.status === "arsiv";
+        default:
+          return c.status !== "arsiv";
+      }
+    });
+
     const q = normalizeTr(searchQuery.trim());
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
-    const arr = tokens.length === 0
-      ? [...customers]
-      : customers.filter((c) => {
-          const hay = normalizeTr(
-            `${c.full_name} ${c.nickname} ${c.phone} ${c.address} ${c.note}`
-          );
-          return tokens.every((tok) => hay.includes(tok));
-        });
+    const arr =
+      tokens.length === 0
+        ? [...filteredByTab]
+        : filteredByTab.filter((c) => {
+            const hay = normalizeTr(
+              `${c.full_name} ${c.nickname} ${c.phone} ${c.address} ${c.note}`
+            );
+            return tokens.every((tok) => hay.includes(tok));
+          });
+
     arr.sort((a, b) => {
       switch (sortBy) {
         case "last_tx_desc": {
@@ -240,7 +328,7 @@ export function App() {
       }
     });
     return arr;
-  }, [customers, searchQuery, sortBy]);
+  }, [allCustomers, filter, searchQuery, sortBy]);
 
   useEffect(() => {
     Promise.all([api.getSessionContext(), api.restoreCachedSession()])
@@ -248,25 +336,18 @@ export function App() {
         setSessionCtx(ctx);
         setAuthSession(cached);
         if (cached) {
-          await refreshData(ctx.shop_id, "aktif");
+          await refreshData(ctx.shop_id);
         }
       })
       .catch((err) => setError(String(err)))
       .finally(() => setAuthChecked(true));
 
-    // Silent startup check for online updates (Tauri v2 Updater)
     void checkForAppUpdate().then((upd) => {
       if (upd) setAvailableUpdate(upd);
     });
   }, [refreshData]);
 
   const activeShopId = sessionCtx?.shop_id ?? null;
-  const activeSessionId = authSession?.session_id ?? null;
-
-  useEffect(() => {
-    if (!activeShopId || !activeSessionId) return;
-    void refreshData(activeShopId, filter).catch((err) => setError(String(err)));
-  }, [activeShopId, activeSessionId, filter, refreshData]);
 
   // PIN / şifre hâlâ ilk kurulumdaki gibiyse düğme uyarı rengiyle görünür.
   const [weakLogin, setWeakLogin] = useState(false);
@@ -297,7 +378,6 @@ export function App() {
     };
   }, [activeShopId]);
 
-  // Keep selectedIndex within bounds whenever sortedCustomers changes
   useEffect(() => {
     setSelectedIndex((prev) => {
       if (sortedCustomers.length === 0) return 0;
@@ -305,31 +385,27 @@ export function App() {
     });
   }, [sortedCustomers.length]);
 
-  // Başka müşteriye geçilince "az önce yazılan" kayıt unutulur (yanlış kişinin fişi çıkmasın).
   useEffect(() => {
     lastEntryRef.current = null;
   }, [searchQuery, selectedIndex, drawerCustomerId, filter, sortBy]);
 
-  // Smoothly scroll highlighted customer row into view when using ↑ / ↓ keys!
   useEffect(() => {
-    if (!drawerCustomerId && modal.kind === "none") {
+    if (!drawerCustomerId && modal.kind === "none" && !previewState) {
       customerRowRefs.current[selectedIndex]?.scrollIntoView({
         block: "nearest",
         behavior: "auto",
       });
     }
-  }, [selectedIndex, drawerCustomerId, modal.kind]);
+  }, [selectedIndex, drawerCustomerId, modal.kind, previewState]);
 
-  // ALWAYS keep search box active on main screen (zero-mouse flow)
   useEffect(() => {
-    if (authSession && modal.kind === "none" && !drawerCustomerId) {
+    if (authSession && modal.kind === "none" && !drawerCustomerId && !previewState) {
       focusSearchBox();
     }
-  }, [authSession, modal.kind, drawerCustomerId, focusSearchBox]);
+  }, [authSession, modal.kind, drawerCustomerId, previewState, focusSearchBox]);
 
-  // Global keyboard navigation on main screen — works EVEN WHEN search box is empty or focused!
   useEffect(() => {
-    if (!authSession || modal.kind !== "none" || drawerCustomerId) return;
+    if (!authSession || modal.kind !== "none" || drawerCustomerId || previewState) return;
 
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -337,7 +413,6 @@ export function App() {
       const isSearchFocused = activeEl === searchInputRef.current;
       const tag = activeEl?.tagName ?? "";
 
-      // Arrow keys & Enter ALWAYS navigate and open the customer list (even when search box is empty!)
       if (e.key === "ArrowDown" && sortedCustomers.length > 0 && tag !== "SELECT") {
         e.preventDefault();
         setSelectedIndex((i) => Math.min(i + 1, sortedCustomers.length - 1));
@@ -348,7 +423,11 @@ export function App() {
         setSelectedIndex((i) => Math.max(i - 1, 0));
         return;
       }
-      if (e.key === "Enter" && sortedCustomers[selectedIndex] && (isSearchFocused || tag !== "BUTTON")) {
+      if (
+        e.key === "Enter" &&
+        sortedCustomers[selectedIndex] &&
+        (isSearchFocused || tag !== "BUTTON")
+      ) {
         if (tag !== "SELECT" && tag !== "TEXTAREA") {
           e.preventDefault();
           openCustomerPage(sortedCustomers[selectedIndex].customer_id);
@@ -356,7 +435,6 @@ export function App() {
         }
       }
 
-      // If focus drifted away from search box and user types any letter/number, route straight to search box
       if (!isSearchFocused && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
         if (e.key.length === 1) {
           searchInputRef.current?.focus();
@@ -366,13 +444,22 @@ export function App() {
 
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [authSession, modal.kind, drawerCustomerId, sortedCustomers, selectedIndex]);
+  }, [
+    authSession,
+    modal.kind,
+    drawerCustomerId,
+    previewState,
+    sortedCustomers,
+    selectedIndex,
+    openCustomerPage,
+  ]);
 
   const activeUser = authSession?.user ?? null;
 
+  // Lookup in ALL customers so completing a payment on 'Borçlular' tab NEVER closes the drawer!
   const drawerCustomer = useMemo(
-    () => sortedCustomers.find((c) => c.customer_id === drawerCustomerId) ?? null,
-    [sortedCustomers, drawerCustomerId]
+    () => allCustomers.find((c) => c.customer_id === drawerCustomerId) ?? null,
+    [allCustomers, drawerCustomerId]
   );
 
   const highlightedCustomer = sortedCustomers[selectedIndex] ?? sortedCustomers[0] ?? null;
@@ -380,13 +467,13 @@ export function App() {
   const shortcutHandlers = useMemo(
     () => ({
       onFocusSearch: () => {
-        if (!authSession) return;
+        if (!authSession || previewState) return;
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       },
       onQuickDebt: () => {
-        if (!authSession) return;
-        if (sortedCustomers.length === 0) {
+        if (!authSession || previewState) return;
+        if (allActiveCustomers.length === 0) {
           setModal({ kind: "customer", editing: null });
           return;
         }
@@ -396,28 +483,36 @@ export function App() {
         });
       },
       onQuickCollection: () => {
-        if (!authSession || sortedCustomers.length === 0) return;
+        if (!authSession || previewState || allActiveCustomers.length === 0) return;
         setModal({
           kind: "collection",
           customerId: drawerCustomerId ?? highlightedCustomer?.customer_id,
         });
       },
       onNewCustomer: () => {
-        if (!authSession) return;
+        if (!authSession || previewState) return;
         setModal({ kind: "customer", editing: null });
       },
-      // Defter açıkken F8 / F9'u CustomerLedgerDrawer işler (seçili satırı o bilir).
       onReceipt: () => {
-        if (!authSession || modal.kind !== "none" || drawerCustomerId) return;
+        if (!authSession || modal.kind !== "none" || drawerCustomerId || previewState) return;
         if (lastEntryRef.current) void requestReceipt(lastEntryRef.current);
-        else showReceiptNotice(false, "Fiş için önce müşterinin defterine girin (Enter), sonra F8'e basın.");
+        else
+          showReceiptNotice(
+            false,
+            "Fiş için önce müşterinin defterine girin (Enter), sonra F8'e basın."
+          );
       },
       onExcel: () => {
-        if (!authSession || modal.kind !== "none" || drawerCustomerId) return;
-        showReceiptNotice(false, "Excel için önce müşterinin defterine girin (Enter), sonra F9'a basın.");
+        if (!authSession || modal.kind !== "none" || drawerCustomerId || previewState) return;
+        showReceiptNotice(
+          false,
+          "Excel için önce müşterinin defterine girin (Enter), sonra F9'a basın."
+        );
       },
       onEscape: () => {
-        if (modal.kind !== "none") {
+        if (previewState) {
+          setPreviewState(null);
+        } else if (modal.kind !== "none") {
           setModal({ kind: "none" });
         } else if (drawerCustomerId) {
           setDrawerCustomerId(null);
@@ -429,7 +524,18 @@ export function App() {
         }
       },
     }),
-    [authSession, sortedCustomers.length, drawerCustomerId, highlightedCustomer, modal.kind, searchQuery, focusSearchBox, requestReceipt, showReceiptNotice]
+    [
+      authSession,
+      previewState,
+      allActiveCustomers.length,
+      drawerCustomerId,
+      highlightedCustomer,
+      modal.kind,
+      searchQuery,
+      focusSearchBox,
+      requestReceipt,
+      showReceiptNotice,
+    ]
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -457,9 +563,12 @@ export function App() {
   const handleLockOrLogout = async (fullLogout: boolean) => {
     if (fullLogout) {
       await api.logout();
+    } else {
+      await api.setDesktopLockState(false).catch(() => {});
     }
     setAuthSession(null);
     setDrawerCustomerId(null);
+    setPreviewState(null);
     setModal({ kind: "none" });
   };
 
@@ -470,12 +579,15 @@ export function App() {
 
   const reloadAll = async (triggerCloudPush = false, bumpDrawerNonce = true) => {
     if (!sessionCtx) return;
-    await refreshData(sessionCtx.shop_id, filter);
+    await refreshData(sessionCtx.shop_id);
     if (bumpDrawerNonce) setLedgerRefreshNonce((n) => n + 1);
     if (triggerCloudPush) {
       setLastBackupTime(stampNowHHmm());
       if (syncStatus?.is_configured) {
-        void api.syncNow(sessionCtx.shop_id).then((res) => setSyncStatus(res.status)).catch(() => {});
+        void api
+          .syncNow(sessionCtx.shop_id)
+          .then((res) => setSyncStatus(res.status))
+          .catch(() => {});
       }
     }
   };
@@ -486,11 +598,18 @@ export function App() {
     try {
       await api.safeFlushAndBackup();
       setLastBackupTime(stampNowHHmm());
-      showToast("Tüm borçlar ve kayıtlar diske işlendi ve güvenli yedek alındı ✓");
+      notify("Tüm borçlar ve kayıtlar diske işlendi ve güvenli yedek alındı.", "success");
     } catch (err) {
       setError(`Güvenli yedekleme hatası: ${String(err)}`);
     }
   };
+
+  const openPreview = useCallback(
+    (doc: ReportDocumentPayload, onExportExcel?: () => Promise<string | void>) => {
+      setPreviewState({ doc, onExportExcel });
+    },
+    []
+  );
 
   if (!authChecked) {
     return (
@@ -503,510 +622,578 @@ export function App() {
   if (!authSession || !activeUser || !sessionCtx) {
     return (
       <LoginScreen
-        shopName={sessionCtx?.shop_name ?? "VeresiyePro"}
+        shopName={displayShopName}
         users={sessionCtx?.users ?? []}
         onAuthenticated={async (sess) => {
           setAuthSession(sess);
           if (sessionCtx) {
-            await refreshData(sessionCtx.shop_id, "aktif");
+            await refreshData(sessionCtx.shop_id);
           }
         }}
       />
     );
   }
 
-  const syncBadge = (() => {
-    if (!syncStatus || syncStatus.status === "offline") {
-      return {
-        text: `Çevrimdışı · ${syncStatus?.pending_count ?? 0}`,
-        cls: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200",
-        icon: <CloudOff className="h-3.5 w-3.5" />,
-      };
-    }
-    if (syncStatus.status === "error") {
-      return {
-        text: `Senk. Hatası (${syncStatus.pending_count})`,
-        cls: "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300",
-        icon: <AlertTriangle className="h-3.5 w-3.5" />,
-      };
-    }
-    return {
-      text: "Senkronize",
-      cls: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300",
-      icon: <Cloud className="h-3.5 w-3.5" />,
-    };
-  })();
+  const syncDot =
+    syncStatus?.status === "synced"
+      ? "bg-emerald-500"
+      : syncStatus?.status === "error"
+      ? "bg-rose-500"
+      : "bg-amber-500";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 font-black text-white">
-              V
-            </div>
-            <div>
-              <h1 className="text-base font-bold leading-tight">{sessionCtx.shop_name}</h1>
-              <div className="text-xs text-slate-500">
-                {activeUser.full_name} ·{" "}
-                <span className="font-semibold">
-                  {activeUser.role === "admin" ? "İşletme Sahibi" : "Kasiyer"}
-                </span>{" "}
-                · v{CURRENT_APP_VERSION}
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* NakliyePro-Style Clean Left Navigation Sidebar */}
+      <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col overflow-y-auto">
+          {/* Brand Card */}
+          <div className="border-b border-slate-100 px-4 py-4 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 font-black text-white shadow-md shadow-blue-600/20">
+                V
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-black leading-tight text-slate-900 dark:text-white" title={displayShopName}>
+                  {displayShopName}
+                </h1>
+                <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                  {activeUser.full_name} ·{" "}
+                  <span className="font-semibold">
+                    {activeUser.role === "admin" ? "Sahip" : "Kasiyer"}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Navigation Items */}
+          <nav className="space-y-1 px-2.5 py-3">
             <button
               type="button"
-              onClick={() => setModal({ kind: "import_wizard" })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-              title="Eski programdan (.exa / Excel) veri aktar"
+              onClick={() => {
+                setModal({ kind: "none" });
+                focusSearchBox();
+              }}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "none"
+                  ? "bg-blue-600 text-white shadow-sm shadow-blue-600/20"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
             >
-              <FileUp className="h-3.5 w-3.5 text-indigo-600" />
-              Veri Aktar (.exa)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "backup_restore" })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
-              title="Uygulamanın kendi yedeğini indir veya geri yükle (.db)"
-            >
-              <DatabaseBackup className="h-3.5 w-3.5" />
-              Yedekle / Yükle
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "mobile_access" })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
-              title="iPhone'dan borç / tahsilat girmek için telefonu bağla"
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              Telefondan Bağlan
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "statistics" })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
-              title="Tüm zamanlar borç/tahsilat ve müşteri sıralamaları"
-            >
-              <PieChart className="h-3.5 w-3.5" />
-              İstatistikler
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span>Kasa &amp; Defter</span>
             </button>
 
             <button
               type="button"
               onClick={() => setModal({ kind: "reports" })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "reports"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
             >
-              <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
-              Raporlar
+              <BarChart3 className="h-4 w-4 shrink-0 text-blue-500" />
+              <span>Raporlar (PDF/Excel)</span>
             </button>
 
             <button
               type="button"
-              onClick={() => void handleSafeFlushAndBackup()}
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300"
-              title="Tüm değişiklikleri anında diske işle ve güvenlik yedeği al"
+              onClick={() => setModal({ kind: "statistics" })}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "statistics"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {lastBackupTime ? `Kaydedildi ${lastBackupTime}` : "Güvenli Kayıt"}
+              <PieChart className="h-4 w-4 shrink-0 text-indigo-500" />
+              <span>İstatistikler</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "backup_restore", initialTab: "archive" })}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "backup_restore" && modal.initialTab === "archive"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Archive className="h-4 w-4 shrink-0 text-sky-500" />
+              <span>Rapor Arşivi</span>
+            </button>
+
+            <div className="my-2 border-t border-slate-100 dark:border-slate-800" />
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "backup_restore", initialTab: "backup" })}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "backup_restore" && modal.initialTab !== "archive"
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <DatabaseBackup className="h-4 w-4 shrink-0 text-emerald-500" />
+              <span>Yedekle &amp; Drive</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "mobile_access" })}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "mobile_access"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Smartphone className="h-4 w-4 shrink-0 text-blue-500" />
+              <span>Telefondan Bağlan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "import_wizard" })}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                modal.kind === "import_wizard"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <FileUp className="h-4 w-4 shrink-0 text-violet-500" />
+              <span>Veri Aktar (.exa)</span>
             </button>
 
             <button
               type="button"
               onClick={() => setModal({ kind: "sync_settings" })}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${syncBadge.cls}`}
+              className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              {syncBadge.icon}
-              {syncBadge.text}
+              <span className="flex items-center gap-2.5">
+                {syncStatus?.status === "synced" ? (
+                  <Cloud className="h-4 w-4 shrink-0 text-emerald-500" />
+                ) : (
+                  <CloudOff className="h-4 w-4 shrink-0 text-amber-500" />
+                )}
+                <span>Ekip &amp; Bulut</span>
+              </span>
+              <span className={`h-2 w-2 rounded-full ${syncDot}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModal({ kind: "security", initialTab: weakLogin ? "security" : "shop" })}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                weakLogin
+                  ? "bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-200"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                {weakLogin ? (
+                  <KeyRound className="h-4 w-4 shrink-0 text-amber-600" />
+                ) : (
+                  <Settings className="h-4 w-4 shrink-0 text-slate-500" />
+                )}
+                <span>{weakLogin ? "PIN'i Değiştirin!" : "Ayarlar & PIN"}</span>
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => setModal({ kind: "update_center" })}
-              className={`relative inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition ${
                 availableUpdate
-                  ? "border-blue-500 bg-blue-600 text-white hover:bg-blue-700"
-                  : "border-slate-200 bg-white hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+                  ? "bg-blue-600 text-white hover:bg-blue-700"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               }`}
-              title="Güncellemeleri kontrol et ve yenilikleri gör"
             >
-              <DownloadCloud className="h-3.5 w-3.5" />
-              {availableUpdate ? `Güncelle (v${availableUpdate.version})` : "Güncelleme"}
+              <span className="flex items-center gap-2.5">
+                <DownloadCloud className="h-4 w-4 shrink-0" />
+                <span>Güncellemeler</span>
+              </span>
+              {availableUpdate && (
+                <span className="rounded-full bg-emerald-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                  YENİ
+                </span>
+              )}
             </button>
+          </nav>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "security" })}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                weakLogin
-                  ? "border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200"
-                  : "border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-              }`}
-              title={weakLogin ? "PIN veya şifre hâlâ ilk kurulumdaki gibi (1234 / admin123). Değiştirin." : "PIN ve şifreyi değiştir"}
-            >
-              <KeyRound className="h-3.5 w-3.5" /> {weakLogin ? "PIN'i Değiştirin!" : "PIN / Şifre"}
-            </button>
+        {/* Sidebar Footer Controls */}
+        <div className="space-y-2 border-t border-slate-100 p-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => void handleSafeFlushAndBackup()}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+            title="Tüm değişiklikleri anında diske işle ve güvenlik yedeği al"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {lastBackupTime ? `Kaydedildi ${lastBackupTime}` : "Güvenli Kayıt Al"}
+          </button>
 
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleLockOrLogout(false)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             >
               <Lock className="h-3.5 w-3.5" /> Kilitle
             </button>
-
             <button
               type="button"
               onClick={() => void handleLockOrLogout(true)}
               className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-600 dark:border-slate-700 dark:hover:bg-slate-800"
               title="Oturumu Kapat"
             >
-              <LogOut className="h-4 w-4" />
+              <LogOut className="h-3.5 w-3.5" />
             </button>
-
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
               title="Tema değiştir"
             >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
+          </div>
+          <div className="text-center font-mono text-[10px] text-slate-400">
+            VeresiyePro v{CURRENT_APP_VERSION}
           </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5">
-        {/* Online Auto-Update Banner (opens UpdateModal with full release notes!) */}
-        {availableUpdate && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-100">
-            <div>
-              <strong>Yeni Sürüm Hazır (v{availableUpdate.version})</strong> — Yenilikleri inceleyip
-              verileriniz silinmeden tek tıkla güncelleyebilirsiniz.
+      {/* Main Workspace */}
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-7xl space-y-4 px-5 py-5">
+          {availableUpdate && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-300 bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3 text-sm text-white shadow-md">
+              <div>
+                <strong>Yeni Sürüm Hazır (v{availableUpdate.version})</strong> — Yenilikleri inceleyip
+                verileriniz silinmeden tek tıkla güncelleyebilirsiniz.
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "update_center" })}
+                className="rounded-lg bg-white px-4 py-1.5 text-xs font-extrabold text-blue-700 hover:bg-slate-100"
+              >
+                Yenilikleri Gör &amp; Güncelle
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "update_center" })}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              Yenilikleri Gör &amp; Güncelle
-            </button>
-          </div>
-        )}
+          )}
 
-        {toast && (
-          <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
-            {toast}
-          </div>
-        )}
-
-        {error && (
-          <div className="flex items-center justify-between rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="text-xs font-bold underline"
-            >
-              Kapat
-            </button>
-          </div>
-        )}
-
-        {drafts.length > 0 && (
-          <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
-            <div className="mb-2 flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
-              <AlertTriangle className="h-4 w-4" />
-              Kaydedilmemiş İşlem Taslağı Kurtarıldı ({drafts.length})
+          {error && (
+            <div className="flex items-center justify-between rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="text-xs font-bold underline"
+              >
+                Kapat
+              </button>
             </div>
-            <div className="space-y-2">
-              {drafts.map((d) => (
-                <div
-                  key={d.draft_key}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-sm dark:bg-slate-900"
-                >
-                  <div>
-                    <span className="font-bold uppercase">{d.form_type}</span> · Son kayıt:{" "}
-                    {formatDateTR(d.updated_at)}
+          )}
+
+          {drafts.length > 0 && (
+            <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
+              <div className="mb-2 flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4" />
+                Kaydedilmemiş İşlem Taslağı Kurtarıldı ({drafts.length})
+              </div>
+              <div className="space-y-2">
+                {drafts.map((d) => (
+                  <div
+                    key={d.draft_key}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-sm dark:bg-slate-900"
+                  >
+                    <div>
+                      <span className="font-bold uppercase">{d.form_type}</span> · Son kayıt:{" "}
+                      {formatDateTR(d.updated_at)}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleResumeDraft(d)}
+                        className="rounded-md bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700"
+                      >
+                        Kaldığın Yerden Devam Et
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardDraft(d.draft_key)}
+                        className="rounded-md border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                      >
+                        Sil
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleResumeDraft(d)}
-                      className="rounded-md bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700"
-                    >
-                      Kaldığın Yerden Devam Et
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDiscardDraft(d.draft_key)}
-                      className="rounded-md border border-slate-300 px-2.5 py-1 font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                    >
-                      Sil
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+                ))}
+              </div>
+            </section>
+          )}
 
-        <DashboardCards summary={summary} onSelectFilter={setFilter} />
+          <DashboardCards summary={summary} onSelectFilter={setFilter} />
 
-        <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-600" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSelectedIndex(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" && sortedCustomers.length > 0) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setSelectedIndex((i) => Math.min(i + 1, sortedCustomers.length - 1));
-                  } else if (e.key === "ArrowUp" && sortedCustomers.length > 0) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setSelectedIndex((i) => Math.max(i - 1, 0));
-                  } else if (e.key === "Enter" && sortedCustomers[selectedIndex]) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    openCustomerPage(sortedCustomers[selectedIndex].customer_id);
-                  }
-                }}
-                placeholder="Direkt yazmaya başla (Ad, lakap, tel)... [↑↓ Listede Gez · Enter: Deftere Gir · Esc: Temizle]"
-                className="w-full rounded-xl border-2 border-blue-500/70 bg-blue-50/30 py-2.5 pl-10 pr-4 text-sm font-medium focus:border-blue-600 focus:bg-white focus:outline-none dark:border-blue-500/60 dark:bg-slate-950"
-              />
-            </div>
+          {/* Customer Search, Quick Counter Actions & Table */}
+          <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-600" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSelectedIndex(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown" && sortedCustomers.length > 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedIndex((i) => Math.min(i + 1, sortedCustomers.length - 1));
+                    } else if (e.key === "ArrowUp" && sortedCustomers.length > 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedIndex((i) => Math.max(i - 1, 0));
+                    } else if (e.key === "Enter" && sortedCustomers[selectedIndex]) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openCustomerPage(sortedCustomers[selectedIndex].customer_id);
+                    }
+                  }}
+                  placeholder="Direkt yazmaya başla (Ad, lakap, tel)... [↑↓ Gez · Enter: Deftere Gir · Esc: Temizle]"
+                  className="w-full rounded-xl border-2 border-blue-500/70 bg-blue-50/30 py-2.5 pl-10 pr-4 text-sm font-medium focus:border-blue-600 focus:bg-white focus:outline-none dark:border-blue-500/60 dark:bg-slate-950"
+                />
+              </div>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  setModal({
-                    kind: "debt",
-                    customerId: drawerCustomerId ?? highlightedCustomer?.customer_id,
-                  })
-                }
-                disabled={sortedCustomers.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-              >
-                <PlusCircle className="h-4 w-4" />
-                Borç Ekle (F2/F5)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setModal({
-                    kind: "collection",
-                    customerId: drawerCustomerId ?? highlightedCustomer?.customer_id,
-                  })
-                }
-                disabled={sortedCustomers.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                <MinusCircle className="h-4 w-4" />
-                Tahsilat Al (F3/F6)
-              </button>
-              <button
-                type="button"
-                onClick={() => setModal({ kind: "customer", editing: null })}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-              >
-                <UserPlus className="h-4 w-4" />
-                Yeni Müşteri (F4)
-              </button>
-            </div>
-          </div>
-
-          {/* Filter Tabs + Sorting Rule Dropdown */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {FILTER_TABS.map((t) => (
+              <div className="flex flex-wrap gap-2">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => {
-                    setFilter(t.id);
+                  onClick={() =>
+                    setModal({
+                      kind: "debt",
+                      customerId: drawerCustomerId ?? highlightedCustomer?.customer_id,
+                    })
+                  }
+                  disabled={allActiveCustomers.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  Borç Ekle (F2/F5)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModal({
+                      kind: "collection",
+                      customerId: drawerCustomerId ?? highlightedCustomer?.customer_id,
+                    })
+                  }
+                  disabled={allActiveCustomers.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <MinusCircle className="h-4 w-4" />
+                  Tahsilat Al (F3/F6)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModal({ kind: "customer", editing: null })}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Yeni Müşteri (F4)
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Tabs with Live Counts + Sorting */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {FILTER_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setFilter(t.id);
+                      setSelectedIndex(0);
+                      focusSearchBox();
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                      filter === t.id
+                        ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                        filter === t.id
+                          ? "bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900"
+                          : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+                      }`}
+                    >
+                      {filterCounts[t.id]}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs">
+                <ArrowUpDown className="h-3.5 w-3.5 text-slate-500" />
+                <span className="font-semibold text-slate-500">Sırala:</span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as CustomerSortKey);
                     setSelectedIndex(0);
                     focusSearchBox();
                   }}
-                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                    filter === t.id
-                      ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-                  }`}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
                 >
-                  {t.label}
-                </button>
-              ))}
+                  <option value="last_tx_desc">Son İşleme Göre (En Yeni Üstte)</option>
+                  <option value="balance_desc">Borç Tutarı (En Çok → En Az)</option>
+                  <option value="balance_asc">Borç Tutarı (En Az → En Çok)</option>
+                  <option value="name_asc">İsme Göre (A → Z)</option>
+                  <option value="name_desc">İsme Göre (Z → A)</option>
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs">
-              <ArrowUpDown className="h-3.5 w-3.5 text-slate-500" />
-              <span className="font-semibold text-slate-500">Sırala:</span>
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value as CustomerSortKey);
-                  setSelectedIndex(0);
-                  focusSearchBox();
-                }}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="last_tx_desc">Son İşleme Göre (En Yeni Üstte)</option>
-                <option value="balance_desc">Borç Tutarı (En Çok → En Az)</option>
-                <option value="balance_asc">Borç Tutarı (En Az → En Çok)</option>
-                <option value="name_asc">İsme Göre (A → Z)</option>
-                <option value="name_desc">İsme Göre (Z → A)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="max-h-[58vh] overflow-y-auto overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="sticky top-0 z-10 bg-white dark:bg-slate-900">
-                <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800">
-                  <th className="py-2.5 pr-3">Müşteri / Lakap</th>
-                  <th className="px-3 py-2.5">Telefon</th>
-                  <th className="px-3 py-2.5 text-right">Bakiye</th>
-                  <th className="px-3 py-2.5">Durum</th>
-                  <th className="px-3 py-2.5">Son İşlem</th>
-                  <th className="py-2.5 pl-3 text-right">Hızlı İşlem</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {sortedCustomers.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
-                      Kayıt bulunamadı. <strong>F4</strong> ile ilk müşteriyi ekleyebilir veya{" "}
-                      <strong>Veri Aktar (.exa)</strong> ile eski programdan aktarabilirsiniz.
-                    </td>
+            <div className="max-h-[60vh] overflow-x-auto overflow-y-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="sticky top-0 z-10 bg-white dark:bg-slate-900">
+                  <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800">
+                    <th className="py-2.5 pr-3">Müşteri / Lakap</th>
+                    <th className="px-3 py-2.5">Telefon</th>
+                    <th className="px-3 py-2.5 text-right">Bakiye</th>
+                    <th className="px-3 py-2.5">Durum</th>
+                    <th className="px-3 py-2.5">Son İşlem</th>
+                    <th className="py-2.5 pl-3 text-right">Hızlı İşlem</th>
                   </tr>
-                ) : (
-                  sortedCustomers.map((c, idx) => {
-                    const isSelected = idx === selectedIndex;
-                    return (
-                      <tr
-                        key={c.customer_id}
-                        ref={(el) => {
-                          customerRowRefs.current[idx] = el;
-                        }}
-                        onClick={() => {
-                          setSelectedIndex(idx);
-                          openCustomerPage(c.customer_id);
-                        }}
-                        className={`cursor-pointer transition ${
-                          isSelected
-                            ? "bg-blue-50 ring-1 ring-inset ring-blue-400 dark:bg-blue-950/50 dark:ring-blue-600"
-                            : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                        }`}
-                      >
-                        <td className="py-3 pr-3">
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            {c.full_name}
-                          </div>
-                          {c.nickname && (
-                            <div className="text-xs text-slate-500">{c.nickname}</div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 tabular-nums text-slate-600 dark:text-slate-300">
-                          {c.phone || "-"}
-                        </td>
-                        <td className="px-3 py-3 text-right">
-                          <span
-                            className={`text-base font-bold tabular-nums ${
-                              c.balance_kurus > 0
-                                ? "text-rose-600 dark:text-rose-400"
-                                : c.balance_kurus < 0
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-slate-500"
-                            }`}
-                          >
-                            {formatKurusToTL(c.balance_kurus)}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <div className="flex flex-wrap gap-1">
-                            {c.status === "kara_liste" && (
-                              <span className="rounded bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
-                                Kara Liste
-                              </span>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {sortedCustomers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                        Kayıt bulunamadı. <strong>F4</strong> ile yeni müşteri ekleyebilir veya sol
+                        menüden <strong>Veri Aktar (.exa)</strong> kullanabilirsiniz.
+                      </td>
+                    </tr>
+                  ) : (
+                    sortedCustomers.map((c, idx) => {
+                      const isSelected = idx === selectedIndex;
+                      return (
+                        <tr
+                          key={c.customer_id}
+                          ref={(el) => {
+                            customerRowRefs.current[idx] = el;
+                          }}
+                          onClick={() => {
+                            setSelectedIndex(idx);
+                            openCustomerPage(c.customer_id);
+                          }}
+                          className={`cursor-pointer transition ${
+                            isSelected
+                              ? "bg-blue-50 ring-1 ring-inset ring-blue-400 dark:bg-blue-950/50 dark:ring-blue-600"
+                              : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                          }`}
+                        >
+                          <td className="py-3 pr-3">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {c.full_name}
+                            </div>
+                            {c.nickname && (
+                              <div className="text-xs text-slate-500">{c.nickname}</div>
                             )}
-                            {c.is_over_limit && (
-                              <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-300">
-                                Limit Aşıldı
-                              </span>
-                            )}
-                            {c.is_overdue && (
-                              <span className="rounded bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                                Vadesi Geçti
-                              </span>
-                            )}
-                            {c.status === "aktif" && !c.is_over_limit && !c.is_overdue && (
-                              <span className="text-xs text-slate-400">Normal</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 text-xs tabular-nums text-slate-500">
-                          {formatDateTR(c.last_tx_at)}
-                        </td>
-                        <td className="py-3 pl-3 text-right">
-                          <div className="inline-flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setModal({ kind: "debt", customerId: c.customer_id });
-                              }}
-                              className="rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300"
+                          </td>
+                          <td className="px-3 py-3 tabular-nums text-slate-600 dark:text-slate-300">
+                            {c.phone || "-"}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <span
+                              className={`text-base font-bold tabular-nums ${
+                                c.balance_kurus > 0
+                                  ? "text-rose-600 dark:text-rose-400"
+                                  : c.balance_kurus < 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-slate-500"
+                              }`}
                             >
-                              + Borç
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setModal({ kind: "collection", customerId: c.customer_id });
-                              }}
-                              className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            >
-                              - Tahsilat
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openCustomerPage(c.customer_id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                            >
-                              <BookOpen className="h-3.5 w-3.5" /> Defter
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                              {formatKurusToTL(c.balance_kurus)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex flex-wrap gap-1">
+                              {c.status === "kara_liste" && (
+                                <span className="rounded bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
+                                  Kara Liste
+                                </span>
+                              )}
+                              {c.is_over_limit && (
+                                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-300">
+                                  Limit Aşıldı
+                                </span>
+                              )}
+                              {c.is_overdue && (
+                                <span className="rounded bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                                  Vadesi Geçti
+                                </span>
+                              )}
+                              {c.status === "aktif" && !c.is_over_limit && !c.is_overdue && (
+                                <span className="text-xs text-slate-400">Normal</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-xs tabular-nums text-slate-500">
+                            {formatDateTR(c.last_tx_at)}
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            <div className="inline-flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setModal({ kind: "debt", customerId: c.customer_id });
+                                }}
+                                className="rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300"
+                              >
+                                + Borç
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setModal({ kind: "collection", customerId: c.customer_id });
+                                }}
+                                className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              >
+                                - Tahsilat
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCustomerPage(c.customer_id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" /> Defter
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
       </main>
 
       {/* Modals & Full-Screen Customer Ledger */}
@@ -1020,13 +1207,13 @@ export function App() {
           onSaved={async (saved) => {
             setModal({ kind: "none" });
             await reloadAll(true);
-            showToast(`${saved.full_name} kaydedildi ve yedeklendi.`);
+            notify(`${saved.full_name} kaydedildi ve yedeklendi.`, "success");
           }}
           onDeleted={async (deletedName) => {
             setModal({ kind: "none" });
             setDrawerCustomerId(null);
             await reloadAll(true);
-            showToast(`${deletedName} kalıcı olarak silindi (güvenlik yedeği alındı).`);
+            notify(`${deletedName} kalıcı olarak silindi (güvenlik yedeği alındı).`, "info");
           }}
         />
       )}
@@ -1036,7 +1223,7 @@ export function App() {
           shopId={sessionCtx.shop_id}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
-          customers={sortedCustomers}
+          customers={allActiveCustomers}
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
@@ -1044,7 +1231,7 @@ export function App() {
             setModal({ kind: "none" });
             await reloadAll(true);
             lastEntryRef.current = entry;
-            showToast("Borç kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.");
+            notify("Borç kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.", "success");
           }}
         />
       )}
@@ -1054,7 +1241,7 @@ export function App() {
           shopId={sessionCtx.shop_id}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
-          customers={sortedCustomers}
+          customers={allActiveCustomers}
           preselectedCustomerId={modal.customerId}
           initialDraft={modal.draft}
           onClose={() => setModal({ kind: "none" })}
@@ -1062,7 +1249,7 @@ export function App() {
             setModal({ kind: "none" });
             await reloadAll(true);
             lastEntryRef.current = entry;
-            showToast("Tahsilat kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.");
+            notify("Tahsilat kaydedildi ve anlık yedek alındı. Fiş yazdırmak için F8.", "success");
           }}
         />
       )}
@@ -1070,11 +1257,11 @@ export function App() {
       {modal.kind === "sync_settings" && (
         <SyncSettingsModal
           shopId={sessionCtx.shop_id}
-          shopName={sessionCtx.shop_name}
+          shopName={displayShopName}
           activeUser={activeUser}
           syncStatus={syncStatus}
           summary={summary}
-          customers={sortedCustomers}
+          customers={allActiveCustomers}
           onClose={() => setModal({ kind: "none" })}
           onUpdated={() => void reloadAll(false)}
         />
@@ -1085,7 +1272,7 @@ export function App() {
           shopId={sessionCtx.shop_id}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
-          existingCustomers={sortedCustomers}
+          existingCustomers={allCustomers}
           onClose={() => setModal({ kind: "none" })}
           onImported={() => void reloadAll(true)}
         />
@@ -1094,10 +1281,12 @@ export function App() {
       {modal.kind === "backup_restore" && (
         <BackupRestoreModal
           activeUser={activeUser}
+          initialTab={modal.initialTab ?? "backup"}
+          onNotify={notify}
           onClose={() => setModal({ kind: "none" })}
           onRestored={() => {
             void reloadAll(false);
-            showToast("Yedek başarıyla geri yüklendi.");
+            notify("Yedek başarıyla doğrulandı ve geri yüklendi.", "success");
           }}
         />
       )}
@@ -1112,10 +1301,14 @@ export function App() {
 
       {modal.kind === "statistics" && (
         <StatisticsModal
-          shopName={sessionCtx.shop_name}
+          shopId={sessionCtx.shop_id}
+          shopName={displayShopName}
+          shopSettings={shopSettings}
           summary={summary}
-          customers={sortedCustomers}
+          customers={allActiveCustomers}
           onOpenCustomer={(cid) => openCustomerPage(cid)}
+          onPreviewReport={openPreview}
+          onNotify={notify}
           onClose={() => setModal({ kind: "none" })}
         />
       )}
@@ -1123,17 +1316,29 @@ export function App() {
       {modal.kind === "reports" && (
         <ReportsModal
           shopId={sessionCtx.shop_id}
-          shopName={sessionCtx.shop_name}
+          shopName={displayShopName}
+          shopSettings={shopSettings}
           activeUser={activeUser}
+          onOpenCustomer={(cid) => openCustomerPage(cid)}
+          onPreviewReport={openPreview}
+          onNotify={notify}
           onClose={() => setModal({ kind: "none" })}
         />
       )}
 
       {modal.kind === "security" && authSession && (
         <SecurityModal
-          userId={authSession.user.id}
+          shopId={sessionCtx.shop_id}
+          activeUser={activeUser}
+          shopSettings={shopSettings}
+          initialTab={modal.initialTab ?? "security"}
           onClose={() => setModal({ kind: "none" })}
           onChanged={checkWeakLogin}
+          onShopSettingsSaved={(saved) => {
+            setShopSettings(saved);
+            setSessionCtx((cur) => (cur ? { ...cur, shop_name: saved.shop_name } : cur));
+            notify("İşletme ve fiş bilgileri güncellendi.", "success");
+          }}
         />
       )}
 
@@ -1155,26 +1360,16 @@ export function App() {
         />
       )}
 
-      {receiptNotice && (
-        <div
-          role="status"
-          className={`fixed bottom-24 left-1/2 z-[60] max-w-xl -translate-x-1/2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${
-            receiptNotice.ok ? "bg-emerald-700" : "bg-red-700"
-          }`}
-        >
-          {receiptNotice.text}
-        </div>
-      )}
-
       {drawerCustomer && (
         <CustomerLedgerDrawer
           shopId={sessionCtx.shop_id}
-          shopName={sessionCtx.shop_name}
+          shopName={displayShopName}
+          shopSettings={shopSettings}
           deviceId={sessionCtx.device_id}
           activeUser={activeUser}
           customer={drawerCustomer}
           refreshNonce={ledgerRefreshNonce}
-          modalOpen={modal.kind !== "none"}
+          modalOpen={modal.kind !== "none" || previewState !== null}
           onClose={() => {
             setDrawerCustomerId(null);
             focusSearchBox();
@@ -1184,8 +1379,75 @@ export function App() {
           onQuickCollection={(cid) => setModal({ kind: "collection", customerId: cid })}
           onPrintReceipt={(entry) => void requestReceipt(entry)}
           onChooseReceiptPrinter={() => setModal({ kind: "receipt_printer", entry: null })}
+          onPreviewReport={openPreview}
+          onNotify={notify}
           onLedgerChanged={(reloadDrawer = true) => void reloadAll(true, reloadDrawer)}
         />
+      )}
+
+      {/* Instant In-App Report & Statement Preview Modal */}
+      {previewState && (
+        <ReportPreviewModal
+          document={previewState.doc}
+          onExportExcel={previewState.onExportExcel}
+          onNotify={notify}
+          onClose={() => setPreviewState(null)}
+        />
+      )}
+
+      {/* Receipt Status Toast */}
+      {receiptNotice && (
+        <div
+          role="status"
+          className={`fixed bottom-24 left-1/2 z-[80] max-w-xl -translate-x-1/2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${
+            receiptNotice.ok ? "bg-emerald-700" : "bg-red-700"
+          }`}
+        >
+          {receiptNotice.text}
+        </div>
+      )}
+
+      {/* NakliyePro-Style Smart Toast with Instant "Dosyayı Aç" & "Klasörde Göster" Actions */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[90] flex max-w-md items-start gap-3 rounded-2xl border border-slate-700 bg-slate-900 p-4 text-white shadow-2xl dark:bg-slate-800">
+          {toast.type === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+          ) : toast.type === "error" ? (
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold leading-snug">{toast.message}</div>
+            {toast.filePath && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {!toast.filePath.endsWith(".db") && (
+                  <button
+                    type="button"
+                    onClick={() => void api.openFilePath(toast.filePath!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold hover:bg-blue-500"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Dosyayı Aç
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void api.showInFolder(toast.filePath!)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/20"
+                >
+                  <FolderOpen className="h-3 w-3" /> Klasörde Göster
+                </button>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-slate-400 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       )}
     </div>
   );

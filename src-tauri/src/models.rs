@@ -289,3 +289,24 @@ pub struct DbHealthStatus {
     pub pending_outbox_count: i64,
     pub recoverable_draft_count: i64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShopSettings {
+    pub shop_id: String,
+    pub shop_name: String,
+    pub shop_name_ar: String,
+    pub phone: String,
+    pub address: String,
+    pub receipt_footer: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateShopSettingsInput {
+    pub shop_id: String,
+    pub actor_user_id: String,
+    pub shop_name: String,
+    pub shop_name_ar: String,
+    pub phone: String,
+    pub address: String,
+    pub receipt_footer: String,
+}

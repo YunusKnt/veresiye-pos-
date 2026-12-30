@@ -4,6 +4,7 @@ import {
   BookUser,
   Calendar,
   Edit3,
+  Eye,
   FileSpreadsheet,
   FolderOpen,
   MessageCircle,
@@ -19,18 +20,28 @@ import { api } from "../lib/api";
 import { formatKurusToTL, parseTLInputToKurus } from "../lib/format";
 import { exportCustomerStatementXlsx } from "../lib/exporter";
 import { buildWhatsAppReminderMessage, openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
-import { filterEntriesByDate, findLastPayment, printCustomerStatement, type StatementLanguage } from "../lib/printer";
+import {
+  buildCustomerStatementDocument,
+  filterEntriesByDate,
+  findLastPayment,
+  printCustomerStatement,
+  type ReportDocumentPayload,
+  type StatementLanguage,
+} from "../lib/printer";
 import { ContactsPickerModal } from "./ContactsPickerModal";
 import type {
+  AppNotifyFn,
   CustomerBalance,
   LedgerEntryRecord,
   PaymentMethod,
+  ShopSettings,
   UserSummary,
 } from "../types/domain";
 
 interface CustomerLedgerDrawerProps {
   shopId: string;
   shopName: string;
+  shopSettings: ShopSettings | null;
   deviceId: string;
   activeUser: UserSummary;
   customer: CustomerBalance;
@@ -42,6 +53,11 @@ interface CustomerLedgerDrawerProps {
   onQuickCollection: (customerId: string) => void;
   onPrintReceipt: (entry: LedgerEntryRecord) => void;
   onChooseReceiptPrinter: () => void;
+  onPreviewReport: (
+    doc: ReportDocumentPayload,
+    onExportExcel?: () => Promise<string | void>
+  ) => void;
+  onNotify: AppNotifyFn;
   onLedgerChanged: (reloadDrawer?: boolean) => void;
 }
 
@@ -59,6 +75,7 @@ function formatDateAndTime(iso: string): { date: string; time: string } {
 export function CustomerLedgerDrawer({
   shopId,
   shopName,
+  shopSettings,
   deviceId,
   activeUser,
   customer,
@@ -70,6 +87,8 @@ export function CustomerLedgerDrawer({
   onQuickCollection,
   onPrintReceipt,
   onChooseReceiptPrinter,
+  onPreviewReport,
+  onNotify,
   onLedgerChanged,
 }: CustomerLedgerDrawerProps) {
   const [entries, setEntries] = useState<LedgerEntryRecord[]>([]);
@@ -375,14 +394,15 @@ export function CustomerLedgerDrawer({
     setError(null);
     setInfoMsg("Excel hazırlanıyor...");
     try {
-      const path = await exportCustomerStatementXlsx(shopName, customer, visibleEntries);
-      setInfoMsg(`Excel dosyası kaydedildi ve açılıyor: ${path}`);
+      const path = await exportCustomerStatementXlsx(shopName, customer, visibleEntries, true);
+      setInfoMsg(`Excel dosyası kaydedildi ve açılıyor.`);
+      onNotify(`Excel ekstresi kaydedildi: ${customer.full_name}`, "success", path);
     } catch (err) {
       setError(`Excel oluşturulamadı: ${String(err)}`);
     } finally {
       excelBusyRef.current = false;
     }
-  }, [shopName, customer, visibleEntries]);
+  }, [shopName, customer, visibleEntries, onNotify]);
 
   // Full keyboard control inside Full-Screen Customer Ledger:
   // ArrowDown / ArrowUp / PageDown / PageUp / Home / End -> navigate ALL rows with smooth auto-scroll
@@ -1204,38 +1224,62 @@ export function CustomerLedgerDrawer({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowPdfOptions(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700"
+                  className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700"
                 >
                   Vazgeç
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPdfOptions(false);
+                    const doc = buildCustomerStatementDocument(shopName, customer, visibleEntries, {
+                      language: pdfLang,
+                      startDate: pdfStartDate || undefined,
+                      endDate: pdfEndDate || undefined,
+                      highlightLastPayment: pdfPreset === "lastpay",
+                      shopSettings,
+                    });
+                    onPreviewReport(doc, () =>
+                      exportCustomerStatementXlsx(shopName, customer, visibleEntries, false)
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <Eye className="h-3.5 w-3.5" /> Anında Önizle
                 </button>
                 <button
                   type="button"
                   onClick={async () => {
                     setShowPdfOptions(false);
                     setInfoMsg("PDF hazırlanıyor...");
-                    const savedPath = await printCustomerStatement(
-                      shopName,
-                      customer,
-                      visibleEntries,
-                      "a4",
-                      {
-                        language: pdfLang,
-                        startDate: pdfStartDate || undefined,
-                        endDate: pdfEndDate || undefined,
-                        highlightLastPayment: pdfPreset === "lastpay",
-                      }
-                    );
-                    if (savedPath) {
-                      setInfoMsg(`PDF İndirilenler klasörüne kaydedildi: ${savedPath}`);
+                    try {
+                      const savedPath = await printCustomerStatement(
+                        shopName,
+                        customer,
+                        visibleEntries,
+                        "a4",
+                        {
+                          language: pdfLang,
+                          startDate: pdfStartDate || undefined,
+                          endDate: pdfEndDate || undefined,
+                          highlightLastPayment: pdfPreset === "lastpay",
+                          shopSettings,
+                        },
+                        false
+                      );
+                      setInfoMsg("PDF İndirilenler klasörüne kaydedildi.");
+                      onNotify(`Müşteri PDF ekstresi kaydedildi: ${customer.full_name}`, "success", savedPath);
+                    } catch (err) {
+                      setError(`PDF oluşturulamadı: ${String(err)}`);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
                 >
-                  <Printer className="h-3.5 w-3.5" /> PDF İndir (Kaydet)
+                  <Printer className="h-3.5 w-3.5" /> PDF İndir
                 </button>
               </div>
             </div>

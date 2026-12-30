@@ -53,6 +53,9 @@ mod platform {
     pub fn open_file(_path: &std::path::Path) -> bool {
         false
     }
+    pub fn open_target(_target: &str) -> bool {
+        false
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -330,9 +333,26 @@ mod platform {
                 > 32
         }
     }
+
+    /// Opens a validated URI or file target cleanly via ShellExecuteW without invoking cmd.exe or rundll32.
+    pub fn open_target(target: &str) -> bool {
+        let target_w = wide(target);
+        let verb = wide("open");
+        unsafe {
+            ShellExecuteW(
+                null_mut(),
+                verb.as_ptr(),
+                target_w.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            ) as isize
+                > 32
+        }
+    }
 }
 
-pub use platform::{list_printers, open_file};
+pub use platform::{list_printers, open_file, open_target};
 
 pub fn print_receipt(printer: &str, title: &str, lines: &[ReceiptLine]) -> Result<(), String> {
     if printer.trim().is_empty() {
@@ -349,9 +369,9 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = r#"[
-        {"kind":"center","left":"BEY BAKKAL - SÜLEYMAN","size":13,"bold":true},
+        {"kind":"center","left":"ÖRNEK MARKET","size":13,"bold":true},
         {"kind":"rule"},
-        {"kind":"row","left":"Müşteri","right":"Şükrü Çığır"},
+        {"kind":"row","left":"Müşteri","right":"Ahmet Yılmaz"},
         {"kind":"row","left":"BORÇ","right":"300,00 TL","size":14,"bold":true}
     ]"#;
 

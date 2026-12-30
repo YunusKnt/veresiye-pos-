@@ -8,6 +8,20 @@ export const CURRENT_APP_VERSION: string = pkg.version;
 
 const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }> = [
   {
+    version: "v1.9.0",
+    date: "31.12.2026",
+    items: [
+      "Canlı Rapor & Ekstre Önizleme: Müşteri ekstreleri (TR/AR), Kasa Dönem Raporları ve İstatistikler artık uygulama içinde anında görüntülenip tek tıkla PDF veya Excel olarak indirilebiliyor.",
+      "Oluşturulan Raporlar Arşivi ve akıllı bildirimler: İndirilen her PDF, Excel ve yedek anında 'Dosyayı Aç' / 'Klasörde Göster' kısayoluyla gelir ve Yedek & Arşiv merkezinde saklanır.",
+      "Görsel İstatistikler ve Kasa Grafikleri: Aylık Veresiye vs Tahsilat sütun grafiği ve Nakit / Kart / Havale dağılım grafiği eklendi.",
+      "Kritik muhasebe düzeltmesi: İptal edilen veya düzenlenen kayıtların 'Bugünkü Veresiye/Tahsilat' ve Dönem Raporlarında çift sayılması ile gece 00:00-03:00 saat dilimi kayması giderildi.",
+      "Tauri yerel indirme düzeltmesi: Yedek İndir (.db), JSON Dışa Aktarım ve CSV şablon artık doğrudan İndirilenler klasörüne sorunsuz kaydedilir.",
+      "Filtreli listeden tahsilat alınca defterin kapanması ve istatistiklerin eksik hesaplanması hataları giderildi; düzenlenen borçlardaki ürün kalemleri artık korunur.",
+      "Güvenlik ve antivirüs iyileştirmeleri: rundll32 ve gizli cmd.exe çağrıları kaldırıldı, CSP etkinleştirildi, PIN/şifre kaba kuvvet koruması, telefon erişimi aç/kapa ve kilit politikası eklendi.",
+      "Ferah sol menü tasarımı ve Ayarlar'dan düzenlenebilir İşletme / Fiş Bilgileri (TR ve AR başlık) eklendi; tüm klavye kısayolları (F2/F5, F3/F6, F4, F8, F9) birebir korundu.",
+    ],
+  },
+  {
     version: "v1.8.5",
     date: "21.12.2026",
     items: [
@@ -88,7 +102,7 @@ const LOCAL_CHANGELOG: Array<{ version: string; date: string; items: string[] }>
     version: "v1.5.0",
     date: "04.12.2026",
     items: [
-      "Dükkan adı 'BEY BAKKAL - SÜLEYMAN' (Arapça PDF'te 'بي بقال - سليمان') olarak güncellendi.",
+      "İşletme adı ve Arapça PDF başlık desteği geliştirildi.",
       "Aynı .exa yedeği yanlışlıkla tekrar yüklenirse borçların iki katına çıkmasını engelleyen mükerrer kayıt koruması eklendi.",
       "Yedekle / Yükle ekranına 'Yedek Klasörünü Aç' ve 'Google Drive Klasörünü Otomatik Bul' butonları eklendi (Drive'da tek güncel dosya + günlük 1 dosya tutulur, yüzlerce dosya birikmez).",
       "Müşteri PDF ekstresi çok daha sade ve anlaşılır hale getirildi; Tümü / Son 1 Ay / 3 Ay / 5 Ay / 1 Yıl filtreleri düzeltildi ve doğrudan PDF İndir butonu eklendi.",

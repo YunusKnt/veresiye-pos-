@@ -10,6 +10,7 @@ use crate::models::DbHealthStatus;
 
 const MIGRATION_001_SQL: &str = include_str!("../migrations/001_initial_schema.sql");
 const MIGRATION_002_SQL: &str = include_str!("../migrations/002_auth_and_sync.sql");
+const MIGRATION_003_SQL: &str = include_str!("../migrations/003_accuracy_and_archives.sql");
 
 pub struct AppState {
     pub conn: Mutex<Connection>,
@@ -110,11 +111,13 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         |row| row.get(0),
     )?;
     if v1 == 0 {
-        conn.execute_batch(MIGRATION_001_SQL)?;
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_001_SQL)?;
+        tx.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, '001_initial_schema', ?1)",
             params![now_iso8601()],
         )?;
+        tx.commit()?;
     }
 
     let v2: i64 = conn.query_row(
@@ -123,11 +126,28 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         |row| row.get(0),
     )?;
     if v2 == 0 {
-        conn.execute_batch(MIGRATION_002_SQL)?;
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_002_SQL)?;
+        tx.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (2, '002_auth_and_sync', ?1)",
             params![now_iso8601()],
         )?;
+        tx.commit()?;
+    }
+
+    let v3: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = 3",
+        [],
+        |row| row.get(0),
+    )?;
+    if v3 == 0 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_003_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (3, '003_accuracy_and_archives', ?1)",
+            params![now_iso8601()],
+        )?;
+        tx.commit()?;
     }
 
     Ok(())

@@ -15,8 +15,10 @@ import type {
   LedgerItemInput,
   PaymentMethod,
   PeriodReport,
+  ReportArchiveItem,
   RollbackImportResult,
   SessionContext,
+  ShopSettings,
   SyncRunResult,
   SyncStatusInfo,
   UserSummary,
@@ -41,6 +43,8 @@ export interface BackupSettings {
   mirror_backup_dir: string;
   owner_whatsapp_phone: string;
   last_tx_backup_at: string | null;
+  last_mirror_at: string | null;
+  last_mirror_error: string | null;
 }
 
 
@@ -88,6 +92,8 @@ export interface PrinterInfo {
 
 export interface MobileAccessInfo {
   running: boolean;
+  enabled: boolean;
+  allow_when_locked: boolean;
   error: string | null;
   port: number;
   token: string;
@@ -121,6 +127,8 @@ export const api = {
   unlockWithPin: (input: { user_id: string; pin: string }) =>
     invoke<AuthSessionView>("unlock_with_pin", { input }),
   logout: () => invoke<void>("logout"),
+  setDesktopLockState: (unlocked: boolean) =>
+    invoke<void>("set_desktop_lock_state", { unlocked }),
   createCashierUser: (input: {
     admin_user_id: string;
     shop_id: string;
@@ -321,13 +329,76 @@ export const api = {
     invoke<string>("open_backup_folder", { customDir: customDir || null }),
   detectCloudDriveDir: () => invoke<string | null>("detect_cloud_drive_dir"),
   openPdfFolder: () => invoke<string>("open_pdf_folder"),
-  saveHtmlAsPdf: (filename: string, htmlContent: string) =>
-    invoke<string>("save_html_as_pdf", { filename, htmlContent }),
-  saveExcelAndOpen: (filename: string, fileBase64: string) =>
-    invoke<string>("save_excel_and_open", { filename, fileBase64 }),
+  saveHtmlAsPdf: (
+    filename: string,
+    htmlContent: string,
+    options?: {
+      openImmediately?: boolean;
+      archiveType?: string;
+      archiveTitle?: string;
+    }
+  ) =>
+    invoke<string>("save_html_as_pdf", {
+      filename,
+      htmlContent,
+      openImmediately: options?.openImmediately ?? false,
+      archiveType: options?.archiveType ?? null,
+      archiveTitle: options?.archiveTitle ?? null,
+    }),
+  saveExcelAndOpen: (
+    filename: string,
+    fileBase64: string,
+    options?: {
+      openImmediately?: boolean;
+      archiveType?: string;
+      archiveTitle?: string;
+    }
+  ) =>
+    invoke<string>("save_excel_and_open", {
+      filename,
+      fileBase64,
+      openImmediately: options?.openImmediately ?? true,
+      archiveType: options?.archiveType ?? null,
+      archiveTitle: options?.archiveTitle ?? null,
+    }),
+  saveTextDownload: (
+    subdir: string,
+    filename: string,
+    content: string,
+    options?: { archiveType?: string; archiveTitle?: string }
+  ) =>
+    invoke<string>("save_text_download", {
+      subdir,
+      filename,
+      content,
+      archiveType: options?.archiveType ?? null,
+      archiveTitle: options?.archiveTitle ?? null,
+    }),
+  saveBackupToDownloads: () => invoke<string>("save_backup_to_downloads"),
+  openFilePath: (path: string) => invoke<boolean>("open_file_path", { path }),
+  showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
+  listReportArchive: (limit = 80) =>
+    invoke<ReportArchiveItem[]>("list_report_archive", { limit }),
+  deleteReportArchiveItem: (id: string) =>
+    invoke<boolean>("delete_report_archive_item", { id }),
+  getShopSettings: (shopId: string) =>
+    invoke<ShopSettings>("get_shop_settings", { shopId }),
+  updateShopSettings: (input: {
+    shop_id: string;
+    actor_user_id: string;
+    shop_name: string;
+    shop_name_ar: string;
+    phone: string;
+    address: string;
+    receipt_footer: string;
+  }) => invoke<ShopSettings>("update_shop_settings", { input }),
   mobileAccessInfo: () => invoke<MobileAccessInfo>("mobile_access_info"),
   mobileAllowFirewall: () => invoke<void>("mobile_allow_firewall"),
   mobileResetToken: () => invoke<MobileAccessInfo>("mobile_reset_token"),
+  mobileSetEnabled: (enabled: boolean) =>
+    invoke<MobileAccessInfo>("mobile_set_enabled", { enabled }),
+  mobileSetAllowWhenLocked: (allow: boolean) =>
+    invoke<MobileAccessInfo>("mobile_set_allow_when_locked", { allow }),
   listPrinters: () => invoke<PrinterInfo[]>("list_printers"),
   printReceipt: (printer: string, title: string, lines: ReceiptLine[]) =>
     invoke<void>("print_receipt", { printer, title, lines }),
@@ -339,19 +410,4 @@ export const api = {
   exportBackupBase64: () => invoke<[string, string]>("export_backup_base64"),
   restoreFromBackupBase64: (fileBase64: string, actorUserId: string) =>
     invoke<string>("restore_from_backup_base64", { fileBase64, actorUserId }),
-  // Compatibility stubs for optional legacy modals
-  gdriveStatus: (..._args: unknown[]): Promise<any> => Promise.resolve({ connected: false }),
-  gdriveListBackups: (..._args: unknown[]): Promise<any[]> => Promise.resolve([]),
-  gdriveDownloadBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  gdriveStartAuth: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  gdriveFinishAuth: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  gdriveUploadLatest: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  gdriveDisconnect: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  getExtraBackupDir: (..._args: unknown[]): Promise<string> => Promise.resolve(""),
-  setExtraBackupDir: (..._args: unknown[]): Promise<void> => Promise.resolve(),
-  getBackupSummary: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  stageUploadedBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
-  getOwnerWhatsapp: (..._args: unknown[]): Promise<string> => Promise.resolve(""),
-  setOwnerWhatsapp: (..._args: unknown[]): Promise<void> => Promise.resolve(),
-  readExaBackup: (..._args: unknown[]): Promise<any> => Promise.resolve(null),
 };

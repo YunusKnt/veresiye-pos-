@@ -26,6 +26,8 @@ pub struct BackupSettings {
     pub mirror_backup_dir: String, // e.g. Google Drive / OneDrive synced folder
     pub owner_whatsapp_phone: String,
     pub last_tx_backup_at: Option<String>,
+    pub last_mirror_at: Option<String>,
+    pub last_mirror_error: Option<String>,
 }
 
 fn get_meta(conn: &Connection, key: &str) -> AppResult<Option<String>> {
@@ -50,6 +52,8 @@ pub fn get_backup_settings(conn: &Connection, local_backup_dir: &Path) -> AppRes
         mirror_backup_dir: get_meta(conn, "mirror_backup_dir")?.unwrap_or_default(),
         owner_whatsapp_phone: get_meta(conn, "owner_whatsapp_phone")?.unwrap_or_default(),
         last_tx_backup_at: get_meta(conn, "last_tx_backup_at")?,
+        last_mirror_at: get_meta(conn, "last_mirror_at")?,
+        last_mirror_error: get_meta(conn, "last_mirror_error")?.filter(|s| !s.is_empty()),
     })
 }
 
@@ -68,21 +72,39 @@ pub fn save_backup_settings(
     get_backup_settings(conn, local_backup_dir)
 }
 
-/// Copies a verified snapshot to the optional Google Drive / OneDrive mirror folder.
+/// Copies a verified snapshot to the optional Google Drive / OneDrive mirror folder
+/// and records the result so mirror failures are never silently hidden from the user.
 fn mirror_snapshot_if_configured(conn: &Connection, snapshot_path: &Path) {
     if let Ok(Some(mirror_dir)) = get_meta(conn, "mirror_backup_dir") {
         let trimmed = mirror_dir.trim();
         if !trimmed.is_empty() {
             let dir = PathBuf::from(trimmed);
-            if std::fs::create_dir_all(&dir).is_ok() {
-                // Always update the single live file (visible on phone Google Drive!)
-                let _ = std::fs::copy(snapshot_path, dir.join("veresiye_son_yedek.db"));
-                // Also keep 1 clean daily archive file per calendar day (never floods Drive!)
-                let day_stamp = Utc::now().format("%Y-%m-%d").to_string();
-                let _ = std::fs::copy(
-                    snapshot_path,
-                    dir.join(format!("veresiye_gunluk_{}.db", day_stamp)),
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                let _ = set_meta(
+                    conn,
+                    "last_mirror_error",
+                    &format!("Ayna klasörü oluşturulamadı: {e}"),
                 );
+                return;
+            }
+            let live_res = std::fs::copy(snapshot_path, dir.join("veresiye_son_yedek.db"));
+            let day_stamp = Utc::now().format("%Y-%m-%d").to_string();
+            let daily_res = std::fs::copy(
+                snapshot_path,
+                dir.join(format!("veresiye_gunluk_{}.db", day_stamp)),
+            );
+            match (live_res, daily_res) {
+                (Ok(_), Ok(_)) => {
+                    let _ = set_meta(conn, "last_mirror_at", &now_iso8601());
+                    let _ = set_meta(conn, "last_mirror_error", "");
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    let _ = set_meta(
+                        conn,
+                        "last_mirror_error",
+                        &format!("Google Drive / ayna kopyalama hatası: {e}"),
+                    );
+                }
             }
         }
     }
@@ -215,12 +237,29 @@ pub fn restore_from_backup(
         )));
     }
 
+    // Verify this SQLite file actually belongs to VeresiyePro before overwriting live data
+    let required_tables: i64 = src_conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'table' AND name IN ('shops', 'users', 'customers', 'ledger_entries')",
+        [],
+        |r| r.get(0),
+    )?;
+    if required_tables < 4 {
+        return Err(AppError::Validation(
+            "Secilen dosya gecerli bir VeresiyePro veritabani yedegi degil (gerekli tablolar eksik)."
+                .to_string(),
+        ));
+    }
+
     let pre_snap = create_local_snapshot(conn, backup_dir)?;
 
     {
         let backup = Backup::new(&src_conn, conn)?;
         backup.run_to_completion(100, Duration::from_millis(10), None)?;
     }
+
+    // Ensure any newer migrations (views/tables) are applied cleanly if restoring an older backup
+    crate::db::run_migrations(conn)?;
 
     Ok(pre_snap.to_string_lossy().to_string())
 }
@@ -266,6 +305,21 @@ pub fn export_backup_base64(conn: &Connection, backup_dir: &Path) -> AppResult<(
         .unwrap_or("veresiye_yedek.db")
         .to_string();
     Ok((filename, BASE64.encode(&bytes)))
+}
+
+/// Writes a fresh crash-consistent `.db` backup directly into the target folder
+/// (e.g. `Downloads\VeresiyePro_Yedekler`) — reliable in Tauri WebView2 without browser download issues.
+pub fn save_backup_to_dir(
+    conn: &Connection,
+    backup_dir: &Path,
+    dest_dir: &Path,
+) -> AppResult<PathBuf> {
+    let snap_path = create_local_snapshot(conn, backup_dir)?;
+    std::fs::create_dir_all(dest_dir)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+    let dest = dest_dir.join(format!("VeresiyePro_Yedek_{}.db", stamp));
+    std::fs::copy(&snap_path, &dest)?;
+    Ok(dest)
 }
 
 /// Restores the database from an uploaded `.db` backup file (base64).

@@ -5,10 +5,13 @@
 //! (Tailscale'in kendi şifreli ağı; program internete açılmaz).
 //! Her istek, QR kodla telefona verilen gizli anahtarı (token) taşımak zorundadır.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::net::{IpAddr, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -35,11 +38,17 @@ pub struct MobileState {
     pub token: Mutex<String>,
     pub token_path: PathBuf,
     pub error: Mutex<Option<String>>,
+    pub enabled: AtomicBool,
+    pub allow_when_locked: AtomicBool,
+    pub desktop_unlocked: AtomicBool,
+    pub ip_failures: Mutex<HashMap<String, (u32, Option<Instant>)>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MobileAccessInfo {
     pub running: bool,
+    pub enabled: bool,
+    pub allow_when_locked: bool,
     pub error: Option<String>,
     pub port: u16,
     pub token: String,
@@ -91,11 +100,15 @@ fn is_tailscale(ip: &IpAddr) -> bool {
 pub fn access_info(state: &MobileState) -> AppResult<MobileAccessInfo> {
     let token = state.token.lock().map_err(|_| AppError::LockPoisoned)?.clone();
     let error = state.error.lock().map_err(|_| AppError::LockPoisoned)?.clone();
+    let enabled = state.enabled.load(Ordering::Relaxed);
+    let allow_when_locked = state.allow_when_locked.load(Ordering::Relaxed);
     let url = |ip: IpAddr| format!("http://{ip}:{PORT}/?t={token}");
     let ts = route_source("100.100.100.100:53").filter(is_tailscale);
     let lan = route_source("8.8.8.8:80").filter(|ip| !is_tailscale(ip));
     Ok(MobileAccessInfo {
-        running: error.is_none(),
+        running: error.is_none() && enabled,
+        enabled,
+        allow_when_locked,
         error,
         port: PORT,
         tailscale_url: ts.map(url),
@@ -104,22 +117,51 @@ pub fn access_info(state: &MobileState) -> AppResult<MobileAccessInfo> {
     })
 }
 
-/// Güvenlik duvarına bu kapı için kalıcı izin ekler (Windows yönetici onayı penceresi açılır).
-/// Program kullanıcı kipinde kurulduğu için bunu kurulum değil, kullanıcı onayı yapar.
+pub fn set_enabled(conn: &Connection, state: &MobileState, enabled: bool) -> AppResult<MobileAccessInfo> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('mobile_server_enabled', ?1, ?2)",
+        params![if enabled { "1" } else { "0" }, crate::db::now_iso8601()],
+    )?;
+    state.enabled.store(enabled, Ordering::Relaxed);
+    access_info(state)
+}
+
+pub fn set_allow_when_locked(
+    conn: &Connection,
+    state: &MobileState,
+    allow: bool,
+) -> AppResult<MobileAccessInfo> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('mobile_allow_when_locked', ?1, ?2)",
+        params![if allow { "1" } else { "0" }, crate::db::now_iso8601()],
+    )?;
+    state.allow_when_locked.store(allow, Ordering::Relaxed);
+    access_info(state)
+}
+
+/// Güvenlik duvarına yalnızca Özel (Private) ağlar için kalıcı izin ekler.
+/// Doğrudan netsh.exe çağırır (cmd.exe / gizli pencere kullanmaz — antivirüs dostu).
 pub fn allow_firewall() -> AppResult<()> {
     #[cfg(target_os = "windows")]
     {
         use std::ptr::{null, null_mut};
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
         let rule = "VeresiyePro Telefon";
         let args = format!(
-            "/c netsh advfirewall firewall delete rule name=\"{rule}\" & netsh advfirewall firewall add rule name=\"{rule}\" dir=in action=allow protocol=TCP localport={PORT} profile=any"
+            "advfirewall firewall add rule name=\"{rule}\" dir=in action=allow protocol=TCP localport={PORT} profile=private"
         );
-        let (verb, file, params) = (w("runas"), w("cmd.exe"), w(&args));
+        let (verb, file, params) = (w("runas"), w("netsh.exe"), w(&args));
         let r = unsafe {
-            ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), null(), SW_HIDE)
+            ShellExecuteW(
+                null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                params.as_ptr(),
+                null(),
+                SW_SHOWNORMAL,
+            )
         } as isize;
         if r <= 32 {
             return Err(AppError::Validation(
@@ -181,6 +223,27 @@ fn handle(ms: &MobileState, st: &AppState, mut req: Request, on_change: impl Fn(
     let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
     let path = path.to_string();
     let query = query.to_string();
+    let remote_ip = req
+        .remote_addr()
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    if !ms.enabled.load(Ordering::Relaxed) {
+        if path.starts_with("/api/") {
+            respond_json(
+                req,
+                503,
+                json!({"error": "Telefondan erişim şu an kapalı. Bilgisayarda 'Telefondan Bağlan' penceresinden açabilirsiniz."}),
+            );
+        } else {
+            let _ = req.respond(
+                Response::from_string("Telefondan erişim kapalı.")
+                    .with_status_code(503)
+                    .with_header(header("Content-Type", "text/plain; charset=utf-8")),
+            );
+        }
+        return;
+    }
 
     // Sayfa ve simge herkese açık; veriler değil.
     if req.method() == &Method::Get && (path == "/" || path == "/index.html") {
@@ -201,6 +264,23 @@ fn handle(ms: &MobileState, st: &AppState, mut req: Request, on_change: impl Fn(
         return;
     }
 
+    // Per-IP brute-force protection for invalid mobile tokens
+    if let Ok(mut map) = ms.ip_failures.lock() {
+        if let Some((_, Some(until))) = map.get(&remote_ip) {
+            if Instant::now() < *until {
+                respond_json(
+                    req,
+                    429,
+                    json!({"error": "Çok fazla hatalı bağlantı denemesi. 1 dakika sonra tekrar deneyin."}),
+                );
+                return;
+            }
+            if let Some(entry) = map.get_mut(&remote_ip) {
+                entry.1 = None;
+            }
+        }
+    }
+
     let given = req
         .headers()
         .iter()
@@ -209,10 +289,32 @@ fn handle(ms: &MobileState, st: &AppState, mut req: Request, on_change: impl Fn(
         .unwrap_or_default();
     let expected = ms.token.lock().map(|t| t.clone()).unwrap_or_default();
     if expected.is_empty() || !constant_time_eq(&given, &expected) {
+        if let Ok(mut map) = ms.ip_failures.lock() {
+            let entry = map.entry(remote_ip).or_insert((0, None));
+            entry.0 = entry.0.saturating_add(1);
+            if entry.0 >= 10 {
+                entry.1 = Some(Instant::now() + Duration::from_secs(60));
+            }
+        }
         respond_json(
             req,
             401,
             json!({"error": "Bağlantı anahtarı geçersiz. Bilgisayardaki QR kodu yeniden okutun."}),
+        );
+        return;
+    }
+
+    if let Ok(mut map) = ms.ip_failures.lock() {
+        map.remove(&remote_ip);
+    }
+
+    if !ms.allow_when_locked.load(Ordering::Relaxed)
+        && !ms.desktop_unlocked.load(Ordering::Relaxed)
+    {
+        respond_json(
+            req,
+            423,
+            json!({"error": "Bilgisayar kilitli. Telefondan işlem yapmak için bilgisayarı açın veya 'Kilitliyken erişim' ayarını etkinleştirin."}),
         );
         return;
     }
@@ -462,13 +564,17 @@ mod tests {
         let db_path = dir.join("v.db");
         let mut conn = crate::db::open_crash_safe_db(&db_path).unwrap();
         let (_, _, device_id) =
-            crate::db::bootstrap_local_shop(&mut conn, "BEY BAKKAL", "Sahip", "admin@local").unwrap();
+            crate::db::bootstrap_local_shop(&mut conn, "ÖRNEK MARKET", "Sahip", "admin@local").unwrap();
         let token_path = dir.join("t.txt");
         (
             MobileState {
                 token: Mutex::new(load_or_create_token(&token_path)),
                 token_path,
                 error: Mutex::new(None),
+                enabled: AtomicBool::new(true),
+                allow_when_locked: AtomicBool::new(true),
+                desktop_unlocked: AtomicBool::new(true),
+                ip_failures: Mutex::new(HashMap::new()),
             },
             AppState { conn: Mutex::new(conn), db_path, backup_dir: dir.join("b"), device_id },
         )

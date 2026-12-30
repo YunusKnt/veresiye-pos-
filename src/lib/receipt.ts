@@ -31,7 +31,8 @@ function dateTime(iso: string): string {
 export function buildReceiptLines(
   shopName: string,
   customer: CustomerBalance,
-  entry: LedgerEntryRecord
+  entry: LedgerEntryRecord,
+  receiptFooter = "Bilgi fişidir, mali değeri yoktur."
 ): ReceiptLine[] {
   const isDebt = entry.signed_amount_kurus > 0;
   const note = entry.note
@@ -76,7 +77,7 @@ export function buildReceiptLines(
       size: 12,
       bold: true,
     },
-    { kind: "center", left: "Bilgi fişidir, mali değeri yoktur.", size: 8 }
+    { kind: "center", left: receiptFooter || "Bilgi fişidir, mali değeri yoktur.", size: 8 }
   );
   return lines;
 }
@@ -85,13 +86,14 @@ export function buildReceiptLines(
 export async function printEntryReceipt(
   shopName: string,
   entry: LedgerEntryRecord,
-  printer: string
+  printer: string,
+  receiptFooter?: string
 ): Promise<string> {
   const customer = await api.getCustomerBalance(entry.customer_id);
   await api.printReceipt(
     printer,
     `Fiş - ${customer.full_name}`,
-    buildReceiptLines(shopName, customer, entry)
+    buildReceiptLines(shopName, customer, entry, receiptFooter)
   );
   const kind = entry.signed_amount_kurus > 0 ? "borç" : "tahsilat";
   return `Fiş yazıcıya gönderildi: ${customer.full_name} · ${tl(entry.signed_amount_kurus)} ${kind}`;

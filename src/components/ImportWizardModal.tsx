@@ -254,7 +254,15 @@ export function ImportWizardModal({
 
             <button
               type="button"
-              onClick={downloadSampleImportTemplate}
+              onClick={async () => {
+                try {
+                  const savedPath = await downloadSampleImportTemplate();
+                  setMessage(`Örnek şablon İndirilenler klasörüne kaydedildi: ${savedPath}`);
+                  await api.showInFolder(savedPath);
+                } catch (err) {
+                  setError(`Şablon kaydedilemedi: ${String(err)}`);
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
             >
               <Download className="h-3.5 w-3.5" /> Örnek Şablon İndir (.csv)

@@ -5,9 +5,10 @@ use serde_json::json;
 use crate::db::{new_uuid_v7, now_iso8601};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    CreateCustomerInput, CustomerBalance, DashboardSummary, LedgerEntryRecord, LedgerItemRecord,
-    RecordCollectionInput, RecordDebtInput, RecordOpeningBalanceInput, SessionContext,
-    EditLedgerEntryInput, UpdateCustomerInput, UserRole, UserSummary, VoidEntryInput,
+    CreateCustomerInput, CustomerBalance, DashboardSummary, EditLedgerEntryInput,
+    LedgerEntryRecord, LedgerItemRecord, RecordCollectionInput, RecordDebtInput,
+    RecordOpeningBalanceInput, SessionContext, ShopSettings, UpdateCustomerInput,
+    UpdateShopSettingsInput, UserRole, UserSummary, VoidEntryInput,
 };
 
 fn normalize_tr(input: &str) -> String {
@@ -459,14 +460,18 @@ pub fn get_dashboard_summary(conn: &Connection, shop_id: &str) -> AppResult<Dash
         }
     }
 
-    let today_prefix = format!("{}%", Utc::now().format("%Y-%m-%d"));
     let (today_debt_kurus, today_collection_kurus): (i64, i64) = conn.query_row(
         "SELECT
-            COALESCE(SUM(CASE WHEN entry_type = 'borc' THEN signed_amount_kurus ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN entry_type = 'tahsilat' THEN -signed_amount_kurus ELSE 0 END), 0)
-         FROM ledger_entries
-         WHERE shop_id = ?1 AND created_at LIKE ?2",
-        params![shop_id, today_prefix],
+            COALESCE(SUM(CASE WHEN le.entry_type = 'borc'
+                AND NOT EXISTS(SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = le.id)
+                THEN le.signed_amount_kurus ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN le.entry_type = 'tahsilat'
+                AND NOT EXISTS(SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = le.id)
+                THEN -le.signed_amount_kurus ELSE 0 END), 0)
+         FROM ledger_entries le
+         WHERE le.shop_id = ?1
+           AND COALESCE(date(le.created_at, 'localtime'), substr(le.created_at, 1, 10)) = date('now', 'localtime')",
+        params![shop_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
 
@@ -890,6 +895,41 @@ pub fn edit_ledger_entry(
         ],
     )?;
 
+    // Preserve any itemized product lines attached to the original entry
+    {
+        let mut item_stmt = tx.prepare(
+            "SELECT product_name, barcode, quantity, unit_price_kurus, line_total_kurus
+             FROM ledger_items WHERE ledger_entry_id = ?1",
+        )?;
+        let old_items: Vec<(String, String, f64, i64, i64)> = item_stmt
+            .query_map(params![input.target_entry_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(item_stmt);
+        for (product_name, barcode, quantity, unit_price_kurus, line_total_kurus) in old_items {
+            tx.execute(
+                "INSERT INTO ledger_items (id, ledger_entry_id, product_name, barcode, quantity, unit_price_kurus, line_total_kurus)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    new_uuid_v7(),
+                    new_id,
+                    product_name,
+                    barcode,
+                    quantity,
+                    unit_price_kurus,
+                    line_total_kurus
+                ],
+            )?;
+        }
+    }
+
     enqueue_outbox(
         &tx,
         &input.shop_id,
@@ -1229,4 +1269,186 @@ pub fn list_customer_ledger(
         result.push(entry);
     }
     Ok(result)
+}
+
+pub fn get_shop_settings(conn: &Connection, shop_id: &str) -> AppResult<ShopSettings> {
+    let (shop_name, phone, address): (String, Option<String>, Option<String>) = conn.query_row(
+        "SELECT name, phone, address FROM shops WHERE id = ?1",
+        params![shop_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let get_meta = |k: &str| -> String {
+        conn.query_row("SELECT value FROM app_meta WHERE key = ?1", params![k], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap_or_default()
+    };
+    let receipt_footer = get_meta("receipt_footer");
+    Ok(ShopSettings {
+        shop_id: shop_id.to_string(),
+        shop_name,
+        shop_name_ar: get_meta("shop_name_ar"),
+        phone: phone.unwrap_or_default(),
+        address: address.unwrap_or_default(),
+        receipt_footer: if receipt_footer.is_empty() {
+            "Bilgi fişidir, mali değeri yoktur.".to_string()
+        } else {
+            receipt_footer
+        },
+    })
+}
+
+pub fn update_shop_settings(
+    conn: &mut Connection,
+    input: UpdateShopSettingsInput,
+) -> AppResult<ShopSettings> {
+    let role_str: Option<String> = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1 AND is_active = 1",
+            params![input.actor_user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !matches!(
+        role_str.as_deref().and_then(UserRole::from_str),
+        Some(UserRole::Admin)
+    ) {
+        return Err(AppError::Forbidden(
+            "Isletme bilgilerini yalnizca Isletme Sahibi (Admin) guncelleyebilir".to_string(),
+        ));
+    }
+
+    let clean_name = input.shop_name.trim();
+    if clean_name.is_empty() {
+        return Err(AppError::Validation("Isletme adi bos olamaz".to_string()));
+    }
+
+    let now = now_iso8601();
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE shops SET name = ?1, phone = ?2, address = ?3, updated_at = ?4 WHERE id = ?5",
+        params![
+            clean_name,
+            input.phone.trim(),
+            input.address.trim(),
+            now,
+            input.shop_id
+        ],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('shop_name_ar', ?1, ?2)",
+        params![input.shop_name_ar.trim(), now],
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('receipt_footer', ?1, ?2)",
+        params![input.receipt_footer.trim(), now],
+    )?;
+    tx.commit()?;
+    get_shop_settings(conn, &input.shop_id)
+}
+
+#[cfg(test)]
+mod accounting_tests {
+    use super::*;
+    use crate::models::{LedgerItemInput, PaymentMethod};
+
+    #[test]
+    fn voided_and_edited_entries_do_not_double_count_today_or_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = crate::db::open_crash_safe_db(&dir.path().join("v.db")).unwrap();
+        let (shop_id, admin_id, device_id) =
+            crate::db::bootstrap_local_shop(&mut conn, "Test Market", "Admin", "admin@local")
+                .unwrap();
+
+        let cust = create_customer(
+            &mut conn,
+            CreateCustomerInput {
+                shop_id: shop_id.clone(),
+                full_name: "Ali Veli".into(),
+                nickname: None,
+                phone: None,
+                address: None,
+                note: None,
+                credit_limit_kurus: 0,
+                due_days: 30,
+                created_by: admin_id.clone(),
+            },
+        )
+        .unwrap();
+
+        // Record 500 TL itemized debt, then edit to 50 TL -> should preserve item & count only 50 TL
+        let d1 = record_debt(
+            &mut conn,
+            RecordDebtInput {
+                shop_id: shop_id.clone(),
+                customer_id: cust.customer_id.clone(),
+                amount_kurus: 50_000,
+                note: Some("Ekmek".into()),
+                items: vec![LedgerItemInput {
+                    product_name: "Ekmek".into(),
+                    barcode: None,
+                    quantity: 2.0,
+                    unit_price_kurus: 25_000,
+                    line_total_kurus: 50_000,
+                }],
+                created_by: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let edited = edit_ledger_entry(
+            &mut conn,
+            EditLedgerEntryInput {
+                shop_id: shop_id.clone(),
+                target_entry_id: d1.id.clone(),
+                new_amount_kurus: 5_000,
+                new_note: Some("Duzeltildi".into()),
+                payment_method: None,
+                actor_user_id: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(edited.items.len(), 1);
+        assert_eq!(edited.items[0].product_name, "Ekmek");
+
+        // Record 20 TL collection then void it -> should NOT count in today_collection or last_payment_at
+        let c1 = record_collection(
+            &mut conn,
+            RecordCollectionInput {
+                shop_id: shop_id.clone(),
+                customer_id: cust.customer_id.clone(),
+                amount_kurus: 2_000,
+                payment_method: PaymentMethod::Nakit,
+                note: None,
+                created_by: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+        void_ledger_entry(
+            &mut conn,
+            VoidEntryInput {
+                shop_id: shop_id.clone(),
+                target_entry_id: c1.id,
+                reason: "Yanlis".into(),
+                actor_user_id: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let summary = get_dashboard_summary(&conn, &shop_id).unwrap();
+        assert_eq!(summary.today_debt_kurus, 5_000);
+        assert_eq!(summary.today_collection_kurus, 0);
+        assert_eq!(summary.total_receivables_kurus, 5_000);
+
+        let bal = get_customer_balance(&conn, &cust.customer_id).unwrap();
+        assert_eq!(bal.balance_kurus, 5_000);
+        assert_eq!(bal.total_debit_kurus, 5_000);
+        assert_eq!(bal.total_credit_kurus, 0);
+        assert_eq!(bal.entry_count, 1);
+        assert!(bal.last_payment_at.is_none());
+    }
 }

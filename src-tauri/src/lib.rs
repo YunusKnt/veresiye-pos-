@@ -13,6 +13,8 @@ pub mod receipt;
 pub mod reports;
 pub mod sync;
 
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -45,23 +47,50 @@ pub fn run() {
                 .expect("Cokme-guvenli SQLite veritabani acilamadi");
             let (shop_id, _admin_id, device_id) = bootstrap_local_shop(
                 &mut conn,
-                "BEY BAKKAL - SÜLEYMAN",
+                "VeresiyePro Market",
                 "Isletme Sahibi",
                 "admin@local",
             )
             .expect("Varsayilan isletme olusturulamadi");
 
-            let _ = conn.execute(
-                "UPDATE shops SET name = 'BEY BAKKAL - SÜLEYMAN' WHERE name IN ('Varsayilan Market', 'BEYBAKKAL', 'Varsayılan Market')",
-                [],
-            );
             let _ = backup::ensure_daily_backup(&conn, &backup_dir);
 
             let token_path = data_dir.join("telefon_anahtari.txt");
+            // Preserve seamless phone access on existing upgraded installs that already had a token file,
+            // while keeping fresh installs secure-by-default (off until enabled in MobileAccessModal).
+            let had_existing_token = token_path.exists();
+            let saved_mobile_enabled: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM app_meta WHERE key = 'mobile_server_enabled'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok();
+            let mobile_enabled = match saved_mobile_enabled.as_deref() {
+                Some("1") => true,
+                Some("0") => false,
+                _ => had_existing_token,
+            };
+            let saved_allow_locked: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM app_meta WHERE key = 'mobile_allow_when_locked'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok();
+            let allow_when_locked = match saved_allow_locked.as_deref() {
+                Some("0") => false,
+                _ => true,
+            };
+
             app.manage(mobile::MobileState {
                 token: Mutex::new(mobile::load_or_create_token(&token_path)),
                 token_path,
                 error: Mutex::new(None),
+                enabled: AtomicBool::new(mobile_enabled),
+                allow_when_locked: AtomicBool::new(allow_when_locked),
+                desktop_unlocked: AtomicBool::new(false),
+                ip_failures: Mutex::new(HashMap::new()),
             });
 
             app.manage(AppState {
@@ -109,26 +138,22 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Background offline-first outbox sync worker (every 30s)
+            // Background offline-first outbox sync worker (dedicated OS thread — never blocks Tokio runtime)
             let sync_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(30));
-                    let state = sync_handle.state::<AppState>();
-                    let _ = sync::run_sync_cycle(&state.conn, &shop_id).await;
-                }
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let state = sync_handle.state::<AppState>();
+                let _ = tauri::async_runtime::block_on(sync::run_sync_cycle(&state.conn, &shop_id));
             });
 
-            // Background daily auto-backup scheduler (checks hourly)
+            // Background daily auto-backup scheduler (dedicated OS thread — checks hourly)
             let backup_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(3600));
-                    let state = backup_handle.state::<AppState>();
-                    if let Ok(conn) = state.conn.lock() {
-                        let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
-                    };
-                }
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                let state = backup_handle.state::<AppState>();
+                if let Ok(conn) = state.conn.lock() {
+                    let _ = backup::ensure_daily_backup(&conn, &state.backup_dir);
+                };
             });
 
             Ok(())
@@ -195,10 +220,21 @@ pub fn run() {
             commands::mobile_access_info,
             commands::mobile_reset_token,
             commands::mobile_allow_firewall,
+            commands::mobile_set_enabled,
+            commands::mobile_set_allow_when_locked,
+            commands::set_desktop_lock_state,
             commands::is_default_pin,
             commands::change_pin,
             commands::any_default_password,
             commands::change_password,
+            commands::save_text_download,
+            commands::save_backup_to_downloads,
+            commands::open_file_path,
+            commands::show_in_folder,
+            commands::list_report_archive,
+            commands::delete_report_archive_item,
+            commands::get_shop_settings,
+            commands::update_shop_settings,
         ])
         .run(tauri::generate_context!())
         .expect("VeresiyePro baslatilirken hata olustu");

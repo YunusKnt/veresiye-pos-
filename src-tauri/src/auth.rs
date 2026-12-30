@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
@@ -16,6 +20,50 @@ use crate::error::{AppError, AppResult};
 use crate::models::{UserRole, UserSummary};
 
 const PBKDF2_ROUNDS: u32 = 120_000;
+const MAX_AUTH_FAILURES_SOFT: u32 = 5;
+const MAX_AUTH_FAILURES_HARD: u32 = 10;
+
+fn auth_throttle_map() -> &'static Mutex<HashMap<String, (u32, Option<Instant>)>> {
+    static MAP: OnceLock<Mutex<HashMap<String, (u32, Option<Instant>)>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn check_auth_throttle(key: &str) -> AppResult<()> {
+    if let Ok(mut map) = auth_throttle_map().lock() {
+        if let Some((_, Some(until))) = map.get(key) {
+            let now = Instant::now();
+            if now < *until {
+                let secs = (*until - now).as_secs().max(1);
+                return Err(AppError::Forbidden(format!(
+                    "Cok fazla hatali deneme yapildi. Lutfen {} saniye sonra tekrar deneyin.",
+                    secs
+                )));
+            }
+            if let Some(entry) = map.get_mut(key) {
+                entry.1 = None;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_auth_failure(key: &str) {
+    if let Ok(mut map) = auth_throttle_map().lock() {
+        let entry = map.entry(key.to_string()).or_insert((0, None));
+        entry.0 = entry.0.saturating_add(1);
+        if entry.0 >= MAX_AUTH_FAILURES_HARD {
+            entry.1 = Some(Instant::now() + std::time::Duration::from_secs(120));
+        } else if entry.0 >= MAX_AUTH_FAILURES_SOFT {
+            entry.1 = Some(Instant::now() + std::time::Duration::from_secs(30));
+        }
+    }
+}
+
+fn clear_auth_failures(key: &str) {
+    if let Ok(mut map) = auth_throttle_map().lock() {
+        map.remove(key);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthSessionView {
@@ -182,6 +230,9 @@ pub fn login_with_password(
         ));
     }
 
+    let throttle_key = format!("pw:{}", contact.to_lowercase());
+    check_auth_throttle(&throttle_key)?;
+
     let rec: Option<(UserSummary, String, String)> = conn
         .query_row(
             "SELECT id, shop_id, full_name, email_or_phone, role, password_hash, password_salt
@@ -204,17 +255,22 @@ pub fn login_with_password(
         )
         .optional()?;
 
-    let (user, stored_hash, salt) = rec.ok_or_else(|| {
-        AppError::Forbidden("E-posta/telefon veya sifre hatali".to_string())
-    })?;
+    let Some((user, stored_hash, salt)) = rec else {
+        record_auth_failure(&throttle_key);
+        return Err(AppError::Forbidden(
+            "E-posta/telefon veya sifre hatali".to_string(),
+        ));
+    };
 
     let computed = hash_secret_pbkdf2(&input.password, &salt);
     if !constant_time_eq(&computed, &stored_hash) {
+        record_auth_failure(&throttle_key);
         return Err(AppError::Forbidden(
             "E-posta/telefon veya sifre hatali".to_string(),
         ));
     }
 
+    clear_auth_failures(&throttle_key);
     create_cached_session(conn, &user)
 }
 
@@ -223,6 +279,9 @@ pub fn unlock_with_pin(conn: &mut Connection, input: UnlockPinInput) -> AppResul
     if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::Validation("PIN tam olarak 4 rakam olmalidir".to_string()));
     }
+
+    let throttle_key = format!("pin:{}", input.user_id);
+    check_auth_throttle(&throttle_key)?;
 
     let rec: Option<(UserSummary, Option<String>, String)> = conn
         .query_row(
@@ -255,9 +314,11 @@ pub fn unlock_with_pin(conn: &mut Connection, input: UnlockPinInput) -> AppResul
 
     let computed = hash_secret_pbkdf2(pin, &pin_salt);
     if !constant_time_eq(&computed, &stored_hash) {
+        record_auth_failure(&throttle_key);
         return Err(AppError::Forbidden("4 haneli PIN hatali".to_string()));
     }
 
+    clear_auth_failures(&throttle_key);
     create_cached_session(conn, &user)
 }
 
