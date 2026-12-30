@@ -1490,24 +1490,17 @@ mod accounting_tests {
         )
         .unwrap();
 
-        let d_future = record_debt(
-            &mut conn,
-            RecordDebtInput {
-                shop_id: shop_id.clone(),
-                customer_id: cust.customer_id.clone(),
-                amount_kurus: 5_000,
-                note: Some("Typo 2081".into()),
-                items: vec![],
-                created_by: admin_id.clone(),
-                device_id: device_id.clone(),
-            },
-        )
-        .unwrap();
-
-        // Simulate corrupted legacy .exa timestamp from year 2081
+        // Simulate corrupted legacy .exa insert from year 2081 directly (immutable ledger forbids UPDATE)
         conn.execute(
-            "UPDATE ledger_entries SET created_at = '2081-05-02T12:00:00+03:00' WHERE id = ?1",
-            params![d_future.id],
+            "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
+             VALUES (?1, ?2, ?3, 'borc', 5000, NULL, 'Typo 2081', NULL, NULL, ?4, ?5, '2081-05-02T12:00:00+03:00')",
+            params![
+                new_uuid_v7(),
+                shop_id,
+                cust.customer_id,
+                admin_id,
+                device_id
+            ],
         )
         .unwrap();
 
