@@ -1454,10 +1454,11 @@ mod accounting_tests {
 
     #[test]
     fn future_typo_dates_do_not_hijack_last_tx_at() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = crate::db::open_crash_safe_db(&dir.path().join("v.db")).unwrap();
         let (shop_id, admin_id, device_id) =
-            bootstrap_local_shop(&mut conn, "Test Market", "Admin", "admin@test").unwrap();
+            crate::db::bootstrap_local_shop(&mut conn, "Test Market", "Admin", "admin@test")
+                .unwrap();
 
         let cust = create_customer(
             &mut conn,
