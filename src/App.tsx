@@ -50,7 +50,7 @@ import { UpdateModal, CURRENT_APP_VERSION } from "./components/UpdateModal";
 import { BackupRestoreModal } from "./components/BackupRestoreModal";
 import { ReceiptPrinterModal } from "./components/ReceiptPrinterModal";
 import { MobileAccessModal } from "./components/MobileAccessModal";
-import { SecurityModal } from "./components/SecurityModal";
+import { SecurityModal, type AppLayoutMode } from "./components/SecurityModal";
 import { StatisticsModal } from "./components/StatisticsModal";
 import { ReportPreviewModal } from "./components/ReportPreviewModal";
 import type {
@@ -127,6 +127,13 @@ export function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     return window.localStorage.getItem("veresiye_theme") === "dark";
   });
+  const [layoutMode, setLayoutMode] = useState<AppLayoutMode>(() => {
+    return window.localStorage.getItem("veresiye_layout_mode") === "topbar" ? "topbar" : "sidebar";
+  });
+  const handleLayoutModeChange = useCallback((mode: AppLayoutMode) => {
+    setLayoutMode(mode);
+    window.localStorage.setItem("veresiye_layout_mode", mode);
+  }, []);
   const [sessionCtx, setSessionCtx] = useState<SessionContext | null>(null);
   const [shopSettings, setShopSettings] = useState<ShopSettings | null>(null);
   const [authSession, setAuthSession] = useState<AuthSessionView | null>(null);
@@ -229,13 +236,15 @@ export function App() {
   }, []);
 
   const refreshData = useCallback(async (shopId: string) => {
-    const [st, s, list, d, sh] = await Promise.all([
+    const [ctx, st, s, list, d, sh] = await Promise.all([
+      api.getSessionContext().catch(() => null),
       api.getSyncStatus(shopId),
       api.getDashboardSummary(shopId),
       api.listCustomersWithBalances(shopId, "", "tumu"),
       api.listRecoverableDrafts(),
       api.getShopSettings(shopId).catch(() => null),
     ]);
+    if (ctx) setSessionCtx(ctx);
     setSyncStatus(st);
     setSummary(s);
     setAllCustomers(list);
@@ -642,227 +651,361 @@ export function App() {
       : "bg-amber-500";
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* NakliyePro-Style Clean Left Navigation Sidebar */}
-      <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col overflow-y-auto">
-          {/* Brand Card */}
-          <div className="border-b border-slate-100 px-4 py-4 dark:border-slate-800">
+    <div
+      className={`flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${
+        layoutMode === "topbar" ? "flex-col" : "flex-row"
+      }`}
+    >
+      {layoutMode === "topbar" ? (
+        /* Classic Top Navigation Bar (v1.8.5 habit, upgraded with all v1.9.0 tools) */
+        <header className="z-30 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 font-black text-white shadow-md shadow-blue-600/20">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 font-black text-white">
                 V
               </div>
-              <div className="min-w-0">
-                <h1 className="truncate text-sm font-black leading-tight text-slate-900 dark:text-white" title={displayShopName}>
-                  {displayShopName}
-                </h1>
-                <div className="mt-0.5 truncate text-[11px] text-slate-500">
+              <div>
+                <h1 className="text-sm font-black leading-tight">{displayShopName}</h1>
+                <div className="text-[11px] text-slate-500">
                   {activeUser.full_name} ·{" "}
                   <span className="font-semibold">
                     {activeUser.role === "admin" ? "Sahip" : "Kasiyer"}
-                  </span>
+                  </span>{" "}
+                  · v{CURRENT_APP_VERSION}
                 </div>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "reports" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
+              >
+                <BarChart3 className="h-3.5 w-3.5" /> Raporlar
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "statistics" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
+              >
+                <PieChart className="h-3.5 w-3.5" /> İstatistikler
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "backup_restore", initialTab: "archive" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <Archive className="h-3.5 w-3.5 text-sky-600" /> Arşiv
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "backup_restore", initialTab: "backup" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+              >
+                <DatabaseBackup className="h-3.5 w-3.5" /> Yedekle / Drive
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "mobile_access" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200"
+              >
+                <Smartphone className="h-3.5 w-3.5" /> Telefon
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "import_wizard" })}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <FileUp className="h-3.5 w-3.5 text-violet-600" /> Veri Aktar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSafeFlushAndBackup()}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {lastBackupTime ? `Kaydedildi ${lastBackupTime}` : "Güvenli Kayıt"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "sync_settings" })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <span className={`h-2 w-2 rounded-full ${syncDot}`} /> Ekip/Bulut
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "update_center" })}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                  availableUpdate
+                    ? "border-blue-500 bg-blue-600 text-white hover:bg-blue-700"
+                    : "border-slate-200 bg-white hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                }`}
+              >
+                <DownloadCloud className="h-3.5 w-3.5" />
+                {availableUpdate ? `v${availableUpdate.version}` : "Güncelleme"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "security", initialTab: weakLogin ? "security" : "shop" })}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                  weakLogin
+                    ? "border-amber-400 bg-amber-100 text-amber-900"
+                    : "border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                }`}
+              >
+                {weakLogin ? <KeyRound className="h-3.5 w-3.5" /> : <Settings className="h-3.5 w-3.5" />}
+                {weakLogin ? "PIN!" : "Ayarlar"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLockOrLogout(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                <Lock className="h-3.5 w-3.5" /> Kilitle
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLockOrLogout(true)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:text-rose-600 dark:border-slate-700"
+                title="Oturumu Kapat"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                title="Tema değiştir"
+              >
+                {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
+        </header>
+      ) : (
+        /* NakliyePro-Style Clean Left Navigation Sidebar */
+        <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {/* Brand Card */}
+            <div className="border-b border-slate-100 px-4 py-3.5 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 font-black text-white shadow-md shadow-blue-600/20">
+                  V
+                </div>
+                <div className="min-w-0">
+                  <h1 className="truncate text-sm font-black leading-tight text-slate-900 dark:text-white" title={displayShopName}>
+                    {displayShopName}
+                  </h1>
+                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                    {activeUser.full_name} ·{" "}
+                    <span className="font-semibold">
+                      {activeUser.role === "admin" ? "Sahip" : "Kasiyer"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
 
-          {/* Navigation Items */}
-          <nav className="space-y-1 px-2.5 py-3">
-            <button
-              type="button"
-              onClick={() => {
-                setModal({ kind: "none" });
-                focusSearchBox();
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "none"
-                  ? "bg-blue-600 text-white shadow-sm shadow-blue-600/20"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <LayoutDashboard className="h-4 w-4 shrink-0" />
-              <span>Kasa &amp; Defter</span>
-            </button>
+            {/* Navigation Items */}
+            <nav className="space-y-0.5 px-2.5 py-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setModal({ kind: "none" });
+                  focusSearchBox();
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "none"
+                    ? "bg-blue-600 text-white shadow-sm shadow-blue-600/20"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <LayoutDashboard className="h-4 w-4 shrink-0" />
+                <span>Kasa &amp; Defter</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "reports" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "reports"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <BarChart3 className="h-4 w-4 shrink-0 text-blue-500" />
-              <span>Raporlar (PDF/Excel)</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "reports" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "reports"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <BarChart3 className="h-4 w-4 shrink-0 text-blue-500" />
+                <span>Raporlar (PDF/Excel)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "statistics" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "statistics"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <PieChart className="h-4 w-4 shrink-0 text-indigo-500" />
-              <span>İstatistikler</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "statistics" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "statistics"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <PieChart className="h-4 w-4 shrink-0 text-indigo-500" />
+                <span>İstatistikler</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "backup_restore", initialTab: "archive" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "backup_restore" && modal.initialTab === "archive"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <Archive className="h-4 w-4 shrink-0 text-sky-500" />
-              <span>Rapor Arşivi</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "backup_restore", initialTab: "archive" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "backup_restore" && modal.initialTab === "archive"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Archive className="h-4 w-4 shrink-0 text-sky-500" />
+                <span>Rapor Arşivi</span>
+              </button>
 
-            <div className="my-2 border-t border-slate-100 dark:border-slate-800" />
+              <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "backup_restore", initialTab: "backup" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "backup_restore" && modal.initialTab !== "archive"
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <DatabaseBackup className="h-4 w-4 shrink-0 text-emerald-500" />
-              <span>Yedekle &amp; Drive</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "backup_restore", initialTab: "backup" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "backup_restore" && modal.initialTab !== "archive"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <DatabaseBackup className="h-4 w-4 shrink-0 text-emerald-500" />
+                <span>Yedekle &amp; Drive</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "mobile_access" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "mobile_access"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <Smartphone className="h-4 w-4 shrink-0 text-blue-500" />
-              <span>Telefondan Bağlan</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "mobile_access" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "mobile_access"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Smartphone className="h-4 w-4 shrink-0 text-blue-500" />
+                <span>Telefondan Bağlan</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "import_wizard" })}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                modal.kind === "import_wizard"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <FileUp className="h-4 w-4 shrink-0 text-violet-500" />
-              <span>Veri Aktar (.exa)</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "import_wizard" })}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  modal.kind === "import_wizard"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <FileUp className="h-4 w-4 shrink-0 text-violet-500" />
+                <span>Veri Aktar (.exa)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "sync_settings" })}
-              className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <span className="flex items-center gap-2.5">
-                {syncStatus?.status === "synced" ? (
-                  <Cloud className="h-4 w-4 shrink-0 text-emerald-500" />
-                ) : (
-                  <CloudOff className="h-4 w-4 shrink-0 text-amber-500" />
-                )}
-                <span>Ekip &amp; Bulut</span>
-              </span>
-              <span className={`h-2 w-2 rounded-full ${syncDot}`} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "security", initialTab: weakLogin ? "security" : "shop" })}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                weakLogin
-                  ? "bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-200"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                {weakLogin ? (
-                  <KeyRound className="h-4 w-4 shrink-0 text-amber-600" />
-                ) : (
-                  <Settings className="h-4 w-4 shrink-0 text-slate-500" />
-                )}
-                <span>{weakLogin ? "PIN'i Değiştirin!" : "Ayarlar & PIN"}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setModal({ kind: "update_center" })}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-                availableUpdate
-                  ? "bg-blue-600 text-white hover:bg-blue-700"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <DownloadCloud className="h-4 w-4 shrink-0" />
-                <span>Güncellemeler</span>
-              </span>
-              {availableUpdate && (
-                <span className="rounded-full bg-emerald-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
-                  YENİ
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "sync_settings" })}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-2.5">
+                  {syncStatus?.status === "synced" ? (
+                    <Cloud className="h-4 w-4 shrink-0 text-emerald-500" />
+                  ) : (
+                    <CloudOff className="h-4 w-4 shrink-0 text-amber-500" />
+                  )}
+                  <span>Ekip &amp; Bulut</span>
                 </span>
-              )}
-            </button>
-          </nav>
-        </div>
+                <span className={`h-2 w-2 rounded-full ${syncDot}`} />
+              </button>
 
-        {/* Sidebar Footer Controls */}
-        <div className="space-y-2 border-t border-slate-100 p-3 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => void handleSafeFlushAndBackup()}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
-            title="Tüm değişiklikleri anında diske işle ve güvenlik yedeği al"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {lastBackupTime ? `Kaydedildi ${lastBackupTime}` : "Güvenli Kayıt Al"}
-          </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "security", initialTab: weakLogin ? "security" : "shop" })}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  weakLogin
+                    ? "bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-200"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  {weakLogin ? (
+                    <KeyRound className="h-4 w-4 shrink-0 text-amber-600" />
+                  ) : (
+                    <Settings className="h-4 w-4 shrink-0 text-slate-500" />
+                  )}
+                  <span>{weakLogin ? "PIN'i Değiştirin!" : "Ayarlar & PIN"}</span>
+                </span>
+              </button>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleLockOrLogout(false)}
-              className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-            >
-              <Lock className="h-3.5 w-3.5" /> Kilitle
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLockOrLogout(true)}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-600 dark:border-slate-700 dark:hover:bg-slate-800"
-              title="Oturumu Kapat"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-              title="Tema değiştir"
-            >
-              {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
+              <button
+                type="button"
+                onClick={() => setModal({ kind: "update_center" })}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  availableUpdate
+                    ? "bg-blue-600 text-white hover:bg-blue-700"
+                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <DownloadCloud className="h-4 w-4 shrink-0" />
+                  <span>Güncellemeler</span>
+                </span>
+                {availableUpdate && (
+                  <span className="rounded-full bg-emerald-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                    YENİ
+                  </span>
+                )}
+              </button>
+            </nav>
           </div>
-          <div className="text-center font-mono text-[10px] text-slate-400">
-            VeresiyePro v{CURRENT_APP_VERSION}
+
+          {/* Sidebar Footer Controls */}
+          <div className="shrink-0 space-y-1.5 border-t border-slate-100 p-2.5 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => void handleSafeFlushAndBackup()}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+              title="Tüm değişiklikleri anında diske işle ve güvenlik yedeği al"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {lastBackupTime ? `Kaydedildi ${lastBackupTime}` : "Güvenli Kayıt Al"}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleLockOrLogout(false)}
+                className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                <Lock className="h-3.5 w-3.5" /> Kilitle
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLockOrLogout(true)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-rose-600 dark:border-slate-700 dark:hover:bg-slate-800"
+                title="Oturumu Kapat"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                title="Tema değiştir"
+              >
+                {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+            <div className="text-center font-mono text-[10px] text-slate-400">
+              VeresiyePro v{CURRENT_APP_VERSION}
+            </div>
           </div>
-        </div>
-      </aside>
+        </aside>
+      )}
 
       {/* Main Workspace */}
       <main className="flex-1 overflow-y-auto">
@@ -1331,6 +1474,8 @@ export function App() {
           shopId={sessionCtx.shop_id}
           activeUser={activeUser}
           shopSettings={shopSettings}
+          layoutMode={layoutMode}
+          onLayoutModeChange={handleLayoutModeChange}
           initialTab={modal.initialTab ?? "security"}
           onClose={() => setModal({ kind: "none" })}
           onChanged={checkWeakLogin}

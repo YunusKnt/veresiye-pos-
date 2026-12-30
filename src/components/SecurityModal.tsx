@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
-import { Building2, KeyRound, ShieldCheck, X } from "lucide-react";
+import { Building2, KeyRound, LayoutPanelLeft, LayoutPanelTop, ShieldCheck, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { ShopSettings, UserSummary } from "../types/domain";
+
+export type AppLayoutMode = "sidebar" | "topbar";
 
 interface SecurityModalProps {
   shopId: string;
   activeUser: UserSummary;
   shopSettings: ShopSettings | null;
+  layoutMode: AppLayoutMode;
+  onLayoutModeChange: (mode: AppLayoutMode) => void;
   initialTab?: "security" | "shop";
   onClose: () => void;
   onChanged: () => void;
@@ -21,6 +25,8 @@ export function SecurityModal({
   shopId,
   activeUser,
   shopSettings,
+  layoutMode,
+  onLayoutModeChange,
   initialTab = "security",
   onClose,
   onChanged,
@@ -164,7 +170,7 @@ export function SecurityModal({
                 : "text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
             }`}
           >
-            <Building2 className="h-3.5 w-3.5" /> İşletme &amp; Fiş Bilgileri
+            <Building2 className="h-3.5 w-3.5" /> İşletme, Fiş &amp; Görünüm
           </button>
         </div>
 
@@ -260,7 +266,47 @@ export function SecurityModal({
               </form>
             </>
           ) : (
-            <form onSubmit={saveShop} className="space-y-3">
+            <div className="space-y-4">
+              {/* Instant 1-Click Menu Layout Switcher (Modern Sidebar vs Classic Top Bar) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Menü Yerleşimi (Anında Değişir)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onLayoutModeChange("sidebar")}
+                    className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-left text-xs font-bold transition ${
+                      layoutMode === "sidebar"
+                        ? "border-blue-600 bg-blue-50 text-blue-900 dark:bg-blue-950/50 dark:text-blue-200"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    <LayoutPanelLeft className="h-4 w-4 shrink-0 text-blue-600" />
+                    <div>
+                      <div>Modern Sol Menü</div>
+                      <div className="text-[10px] font-normal text-slate-500">Ferah kenar çubuğu</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLayoutModeChange("topbar")}
+                    className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-left text-xs font-bold transition ${
+                      layoutMode === "topbar"
+                        ? "border-blue-600 bg-blue-50 text-blue-900 dark:bg-blue-950/50 dark:text-blue-200"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    }`}
+                  >
+                    <LayoutPanelTop className="h-4 w-4 shrink-0 text-blue-600" />
+                    <div>
+                      <div>Klasik Üst Menü</div>
+                      <div className="text-[10px] font-normal text-slate-500">Eski üst çubuk düzeni</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={saveShop} className="space-y-3">
               {activeUser.role !== "admin" && (
                 <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-800">
                   İşletme bilgilerini yalnızca İşletme Sahibi (Admin) değiştirebilir.
@@ -339,7 +385,8 @@ export function SecurityModal({
                   {busy ? "Kaydediliyor..." : "İşletme Bilgilerini Kaydet"}
                 </button>
               )}
-            </form>
+              </form>
+            </div>
           )}
         </div>
       </div>

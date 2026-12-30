@@ -554,10 +554,10 @@ pub fn import_exa_backup(conn: &mut Connection, input: ImportExaInput) -> AppRes
     let now = now_iso8601();
     let tx = conn.transaction()?;
 
-    // Update default shop name to legacy shop name (e.g. BEYBAKKAL) if still untouched
+    // Update generic default shop name to legacy shop name when importing on a fresh install
     if !parsed.shop_name.is_empty() {
         let _ = tx.execute(
-            "UPDATE shops SET name = ?1, updated_at = ?2 WHERE id = ?3 AND name = '__NEVER_OVERWRITE__'",
+            "UPDATE shops SET name = ?1, updated_at = ?2 WHERE id = ?3 AND name IN ('VeresiyePro Market', 'Varsayilan Market', 'Varsayılan Market')",
             params![parsed.shop_name, now, input.shop_id],
         );
     }
