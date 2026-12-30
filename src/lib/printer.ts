@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { EMBEDDED_PDF_FONTS_CSS } from "./pdfFonts";
 import type {
   CustomerBalance,
   DashboardSummary,
@@ -38,10 +39,10 @@ function isGenericShopName(name?: string | null): boolean {
 }
 
 /**
- * Resolves a clean, dignified header title for PDFs:
- * - Never shouts generic "VeresiyePro Market" at the top of a customer bill.
+ * Resolves a clean, dignified executive letterhead title:
+ * - Never prints generic "VeresiyePro Market" as the top headline.
  * - Uses the store's custom name (or Arabic store name) when configured,
- *   otherwise falls back to a clean document title.
+ *   otherwise shows the clean document title directly.
  */
 function resolveHeaderTitles(
   shopName: string,
@@ -74,7 +75,7 @@ function resolveHeaderTitles(
     }
     return {
       mainTitle: fallbackArTitle,
-      kicker: "ملخص الحساب",
+      kicker: "بيان مالي معتمد",
       subLine: contactLine,
     };
   }
@@ -168,12 +169,14 @@ export function findLastPayment(entries: LedgerEntryRecord[]): LedgerEntryRecord
 }
 
 /**
- * Unified Executive PDF Design System:
- * - Clean multi-page table borders (no broken rounded-box vertical seams across page breaks)
- * - Crisp non-wrapping KPI cards & currency figures
- * - Distinct high-legibility Arabic typography (Tahoma/Arial, generous font sizes, strict RTL bidi isolation)
+ * Private Banking / Executive Financial Statement Design System:
+ * - Embedded offline IBM Plex Sans Arabic + IBM Plex Sans fonts
+ * - Crisp white letterhead with deep navy (#132238) + warm gold (#C6923A) accent rule
+ * - Structured hero summary strip on Page 1
+ * - Multi-page clean table borders with repeating headers and zero vertical border breaks
  */
-const UNIFIED_PDF_CSS = `
+const BANKING_PDF_CSS = `
+  ${EMBEDDED_PDF_FONTS_CSS}
   * { box-sizing: border-box; }
   body {
     color: #0f172a;
@@ -183,7 +186,7 @@ const UNIFIED_PDF_CSS = `
     print-color-adjust: exact;
   }
   .page-wrap {
-    padding: 6px 8px;
+    padding: 4px 6px;
     max-width: 820px;
     margin: 0 auto;
   }
@@ -194,73 +197,76 @@ const UNIFIED_PDF_CSS = `
     white-space: nowrap;
   }
 
-  /* Executive Header Banner */
-  .header-shell {
-    border-radius: 12px;
-    overflow: hidden;
-    margin-bottom: 16px;
-    border: 1px solid #1e3a5f;
-  }
-  .accent-strip {
+  /* Refined Private-Banking Letterhead */
+  .top-rule {
+    display: flex;
     height: 4px;
-    background: linear-gradient(90deg, #f59e0b 0%, #0ea5e9 50%, #10b981 100%);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-bottom: 14px;
   }
-  .top-banner {
-    background: linear-gradient(135deg, #0a192f 0%, #132f56 58%, #1d4ed8 100%);
-    color: #ffffff;
-    padding: 16px 22px;
+  .top-rule-navy { flex: 3; background: #132238; }
+  .top-rule-gold { flex: 1; background: #c6923a; }
+
+  .letterhead {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    gap: 14px;
+    align-items: flex-end;
+    gap: 18px;
+    padding-bottom: 14px;
+    margin-bottom: 16px;
+    border-bottom: 1.5px solid #132238;
   }
   .brand-kicker {
-    font-size: 10px;
-    letter-spacing: 0.9px;
-    color: #93c5fd;
+    display: inline-block;
+    font-size: 10.5px;
     font-weight: 700;
-    margin-bottom: 4px;
+    color: #9a6b20;
+    background: #fdf8ee;
+    border: 1px solid #ecd6a8;
+    border-radius: 999px;
+    padding: 2px 10px;
+    letter-spacing: 0.6px;
+    margin-bottom: 6px;
   }
   .shop-title {
     margin: 0;
-    font-size: 22px;
-    font-weight: 800;
-    letter-spacing: -0.2px;
-    line-height: 1.25;
-    color: #ffffff;
+    font-size: 24px;
+    font-weight: 700;
+    color: #132238;
+    letter-spacing: -0.3px;
+    line-height: 1.2;
   }
   .sub-meta {
     font-size: 11.5px;
-    color: #cbd5e1;
+    color: #64748b;
     margin-top: 4px;
+    font-weight: 400;
   }
-  .doc-badge {
-    background: rgba(255, 255, 255, 0.11);
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    border-radius: 10px;
-    padding: 9px 15px;
-    min-width: 195px;
+  .meta-box {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: 14px;
+    row-gap: 4px;
+    background: #f8fafc;
+    border: 1px solid #dce3ec;
+    border-radius: 9px;
+    padding: 9px 14px;
+    font-size: 11.5px;
     flex-shrink: 0;
   }
-  .doc-badge-title {
-    font-size: 10.5px;
+  .meta-k {
+    color: #64748b;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .meta-v {
+    color: #0f172a;
     font-weight: 700;
-    color: #bfdbfe;
-    letter-spacing: 0.4px;
-  }
-  .doc-badge-period {
-    font-size: 13px;
-    font-weight: 800;
-    color: #fde68a;
-    margin-top: 3px;
-  }
-  .doc-badge-meta {
-    font-size: 10.5px;
-    color: #e2e8f0;
-    margin-top: 3px;
+    white-space: nowrap;
   }
 
-  /* Executive KPI Cards — Strict Single-Line Amounts */
+  /* Executive KPI Cards — Single-Line Precision */
   .kpi-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -268,20 +274,20 @@ const UNIFIED_PDF_CSS = `
     margin-bottom: 16px;
   }
   .kpi-card {
-    border: 1px solid #e2e8f0;
-    border-inline-start: 4px solid #64748b;
-    border-radius: 10px;
+    border: 1px solid #dce3ec;
+    border-top: 3px solid #132238;
+    border-radius: 9px;
     padding: 11px 12px;
     background: #f8fafc;
     min-width: 0;
   }
-  .kpi-card.primary { background: #eff6ff; border-color: #dbeafe; border-inline-start-color: #1d4ed8; }
-  .kpi-card.danger  { background: #fff1f2; border-color: #ffe4e6; border-inline-start-color: #e11d48; }
-  .kpi-card.success { background: #ecfdf5; border-color: #d1fae5; border-inline-start-color: #059669; }
-  .kpi-card.amber   { background: #fffbeb; border-color: #fef3c7; border-inline-start-color: #d97706; }
+  .kpi-card.primary { border-top-color: #1d4ed8; background: #f8fbff; }
+  .kpi-card.danger  { border-top-color: #b91c1c; background: #fffafa; }
+  .kpi-card.success { border-top-color: #047857; background: #f5fcf9; }
+  .kpi-card.amber   { border-top-color: #c6923a; background: #fdfbf5; }
   .kpi-lbl {
-    font-size: 9.5px;
-    font-weight: 800;
+    font-size: 10px;
+    font-weight: 700;
     color: #475569;
     text-transform: uppercase;
     letter-spacing: 0.35px;
@@ -289,21 +295,21 @@ const UNIFIED_PDF_CSS = `
   }
   .kpi-val {
     font-size: 15px;
-    font-weight: 900;
+    font-weight: 700;
     margin-top: 5px;
     color: #0f172a;
     white-space: nowrap;
     letter-spacing: -0.2px;
   }
   .kpi-card.primary .kpi-val { color: #1e40af; }
-  .kpi-card.danger  .kpi-val { color: #be123c; }
+  .kpi-card.danger  .kpi-val { color: #b91c1c; }
   .kpi-card.success .kpi-val { color: #047857; }
   .kpi-card.amber   .kpi-val { color: #92400e; }
   .kpi-sub {
     font-size: 9.5px;
     color: #64748b;
     margin-top: 3px;
-    font-weight: 600;
+    font-weight: 400;
   }
 
   /* Section Headings */
@@ -313,23 +319,23 @@ const UNIFIED_PDF_CSS = `
     align-items: baseline;
     margin: 18px 0 8px;
     padding-bottom: 5px;
-    border-bottom: 2px solid #0a192f;
+    border-bottom: 1.5px solid #132238;
     break-after: avoid;
     page-break-after: avoid;
   }
   .section-title {
     font-size: 12.5px;
-    font-weight: 800;
-    color: #0a192f;
-    letter-spacing: 0.25px;
+    font-weight: 700;
+    color: #132238;
+    letter-spacing: 0.15px;
   }
   .section-meta {
     font-size: 10.5px;
-    color: #475569;
-    font-weight: 700;
+    color: #64748b;
+    font-weight: 600;
   }
 
-  /* Clean Multi-Page Tables (No Broken Borders Across Page Breaks) */
+  /* Clean Multi-Page Bank Statement Table */
   table.data-table {
     width: 100%;
     border-collapse: collapse;
@@ -344,16 +350,17 @@ const UNIFIED_PDF_CSS = `
     page-break-inside: avoid;
   }
   table.data-table th {
-    background: #0a192f;
+    background: #132238;
     color: #ffffff;
-    padding: 9.5px 11px;
-    font-weight: 700;
+    padding: 9px 11px;
+    font-weight: 600;
     font-size: 11.5px;
-    border: 1px solid #16325b;
+    border-bottom: 2.5px solid #c6923a;
+    border-inline: 1px solid #1e3454;
     white-space: nowrap;
   }
   table.data-table td {
-    padding: 8.5px 11px;
+    padding: 8px 11px;
     border-bottom: 1px solid #e2e8f0;
     border-inline: 1px solid #eef2f7;
     font-size: 12.5px;
@@ -363,18 +370,27 @@ const UNIFIED_PDF_CSS = `
   table.data-table tbody tr:nth-child(even) {
     background: #f8fafc;
   }
-  table.data-table tbody tr:last-child td {
-    border-bottom: 1.5px solid #94a3b8;
+  table.data-table tbody tr.pay-row {
+    background: #f0fdf4 !important;
+  }
+  table.data-table tbody tr.total-row td {
+    background: #f1f5f9;
+    border-top: 2px solid #132238;
+    border-bottom: 2px solid #132238;
+    font-weight: 700;
+    color: #0f172a;
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
 
-  .debt { color: #be123c !important; }
+  .debt { color: #b91c1c !important; }
   .credit { color: #047857 !important; }
 
-  /* Subtle Clean Footer */
+  /* Subtle Quiet Footer */
   .footer {
-    margin-top: 16px;
-    padding-top: 9px;
-    border-top: 1px solid #cbd5e1;
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid #dce3ec;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -392,13 +408,14 @@ const UNIFIED_PDF_CSS = `
     font-size: 9.5px;
     color: #94a3b8;
     font-weight: 600;
-    letter-spacing: 0.3px;
+    letter-spacing: 0.4px;
   }
   .sep { color: #cbd5e1; }
 `;
 
 /**
- * Builds the Unified Executive HTML document for a Customer Statement (Turkish LTR or Arabic RTL).
+ * Builds the Private-Banking Executive HTML document for a Customer Statement
+ * (Turkish LTR or Arabic RTL) with embedded IBM Plex Sans Arabic & IBM Plex Sans.
  */
 export function buildCustomerStatementDocument(
   shopName: string,
@@ -476,7 +493,7 @@ export function buildCustomerStatementDocument(
         .replace("[DUZENLENDI]", "")
         .replace("Borç Dekontu", "")
         .replace("Tahsilat", "")
-        .replace(/^—\s*/, "")
+        .replace(/^[\s—–-]+/, "")
         .trim();
       const itemSummary =
         e.items && e.items.length > 0
@@ -484,33 +501,47 @@ export function buildCustomerStatementDocument(
           : "";
       const detail = [itemSummary, cleanNote].filter(Boolean).join(" · ");
 
-      const labelText = isAr
+      const mainLabel = isAr
         ? isDebt
-          ? detail
-            ? `مشتريات — ${detail}`
-            : "مشتريات"
-          : detail
-          ? `دفعة — ${detail}`
+          ? "مشتريات"
           : "دفعة نقدية"
         : isDebt
-        ? detail
-          ? `Alışveriş — ${detail}`
-          : "Alışveriş"
-        : detail
-        ? `Ödeme — ${detail}`
-        : "Ödeme (Tahsilat)";
+        ? "Alışveriş"
+        : "Tahsilat (Ödeme)";
 
       return `
-        <tr>
+        <tr class="${isDebt ? "" : "pay-row"}">
           <td class="date-cell"><span class="ltr-num">${escapeHtml(dateStr)}</span></td>
-          <td class="desc-cell">${escapeHtml(labelText)}</td>
-          <td class="num-cell debt">${isDebt ? `<span class="ltr-num">${escapeHtml(formatWesternAmount(e.signed_amount_kurus))}</span>` : '<span class="dash">—</span>'}</td>
-          <td class="num-cell credit">${!isDebt ? `<span class="ltr-num">${escapeHtml(formatWesternAmount(-e.signed_amount_kurus))}</span>` : '<span class="dash">—</span>'}</td>
+          <td class="desc-cell">
+            <span class="type-dot ${isDebt ? "dot-debt" : "dot-credit"}"></span>
+            <span class="desc-main">${escapeHtml(mainLabel)}</span>${
+              detail ? `<span class="desc-detail"> — ${escapeHtml(detail)}</span>` : ""
+            }
+          </td>
+          <td class="num-cell debt">${
+            isDebt
+              ? `<span class="ltr-num">${escapeHtml(formatWesternAmount(e.signed_amount_kurus))}</span>`
+              : '<span class="dash">—</span>'
+          }</td>
+          <td class="num-cell credit">${
+            !isDebt
+              ? `<span class="ltr-num">${escapeHtml(formatWesternAmount(-e.signed_amount_kurus))}</span>`
+              : '<span class="dash">—</span>'
+          }</td>
         </tr>`;
     })
     .join("");
 
   const safeTitle = `${customer.full_name.replace(/[^\w\s-ğüşıöçĞÜŞİÖÇ]/g, "").trim() || "Musteri"}_${todayStr}_Ekstre_${isAr ? "AR" : "TR"}`;
+  const balancePositive = customer.balance_kurus > 0;
+  const balanceLabel =
+    customer.balance_kurus < 0
+      ? isAr
+        ? "رصيد لصالح العميل"
+        : "Müşteri Alacağı"
+      : isAr
+      ? "إجمالي الدين الحالي"
+      : "Toplam Güncel Borç";
 
   const html = `<!doctype html>
 <html lang="${isAr ? "ar" : "tr"}" dir="${isAr ? "rtl" : "ltr"}">
@@ -519,242 +550,304 @@ export function buildCustomerStatementDocument(
 <title>${escapeHtml(safeTitle)}</title>
 <style>
   @page { size: A4 portrait; margin: 12mm 11mm; }
-  ${UNIFIED_PDF_CSS}
+  ${BANKING_PDF_CSS}
   body {
     direction: ${isAr ? "rtl" : "ltr"};
     font-family: ${
       isAr
-        ? "'Tahoma', 'Arial', 'Segoe UI', sans-serif"
-        : "'Segoe UI', 'Trebuchet MS', Arial, sans-serif"
+        ? "'IBM Plex Sans Arabic', 'IBM Plex Sans', 'Segoe UI', sans-serif"
+        : "'IBM Plex Sans', 'IBM Plex Sans Arabic', 'Segoe UI', sans-serif"
     };
-    font-size: ${isAr ? "14.5px" : "13px"};
-    line-height: ${isAr ? "1.6" : "1.45"};
+    font-size: ${isAr ? "14px" : "12.5px"};
+    line-height: ${isAr ? "1.65" : "1.45"};
   }
   .brand-kicker {
     font-size: ${isAr ? "12.5px" : "10px"};
-    letter-spacing: ${isAr ? "0" : "0.9px"};
+    letter-spacing: ${isAr ? "0" : "0.7px"};
+    padding: ${isAr ? "3px 12px" : "2px 10px"};
   }
   .shop-title {
-    font-size: ${isAr ? "25px" : "22px"};
+    font-size: ${isAr ? "25px" : "23px"};
   }
-  .doc-badge {
+  .meta-box {
+    font-size: ${isAr ? "12.5px" : "11.5px"};
     text-align: ${isAr ? "right" : "left"};
   }
-  .doc-badge-title {
-    font-size: ${isAr ? "12.5px" : "10.5px"};
+  .meta-v {
+    text-align: ${isAr ? "left" : "right"};
   }
-  .doc-badge-period {
-    font-size: ${isAr ? "14px" : "13px"};
-  }
-  .doc-badge-meta {
-    font-size: ${isAr ? "12px" : "10.5px"};
-  }
-  .summary-card {
-    background: #f8fafc;
-    border: 1.5px solid #cbd5e1;
-    border-radius: 12px;
-    padding: 14px 20px;
+
+  /* Cohesive Hero Account Card */
+  .account-card {
+    border: 1px solid #cbd5e1;
+    border-radius: 11px;
+    overflow: hidden;
     margin-bottom: 16px;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .account-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 14px;
+    padding: 13px 18px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
   }
   .cust-kicker {
     font-size: ${isAr ? "12px" : "10px"};
-    font-weight: 700;
+    font-weight: 600;
     color: #64748b;
-    margin-bottom: 2px;
+    letter-spacing: ${isAr ? "0" : "0.5px"};
+    text-transform: ${isAr ? "none" : "uppercase"};
   }
   .cust-name {
-    font-size: ${isAr ? "22px" : "20px"};
-    font-weight: 800;
-    color: #0a192f;
+    font-size: ${isAr ? "21px" : "19.5px"};
+    font-weight: 700;
+    color: #132238;
     line-height: 1.3;
+    margin-top: 1px;
   }
   .cust-sub {
-    font-size: ${isAr ? "13.5px" : "12.5px"};
+    font-size: ${isAr ? "13px" : "12px"};
     color: #475569;
-    margin-top: 3px;
+    margin-top: 2px;
   }
-  .total-pill {
-    background: ${customer.balance_kurus > 0 ? "#fff1f2" : "#ecfdf5"};
-    border: 2px solid ${customer.balance_kurus > 0 ? "#fda4af" : "#6ee7b7"};
-    border-radius: 11px;
-    padding: 10px 20px;
-    text-align: center;
-    flex-shrink: 0;
+  .status-chip {
+    font-size: ${isAr ? "12px" : "10.5px"};
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 999px;
+    white-space: nowrap;
+    background: ${balancePositive ? "#fef2f2" : "#ecfdf5"};
+    color: ${balancePositive ? "#b91c1c" : "#047857"};
+    border: 1px solid ${balancePositive ? "#fecaca" : "#a7f3d0"};
   }
-  .total-pill-label {
-    font-size: ${isAr ? "13px" : "11px"};
-    font-weight: 800;
-    color: ${customer.balance_kurus > 0 ? "#9f1239" : "#065f46"};
+
+  /* 3-Column Financial Metrics Strip inside Account Card */
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
   }
-  .total-pill-val {
-    font-size: ${isAr ? "25px" : "22px"};
-    font-weight: 900;
-    color: ${customer.balance_kurus > 0 ? "#be123c" : "#047857"};
-    margin-top: 3px;
+  .metric-cell {
+    padding: 12px 16px;
+    border-inline-end: 1px solid #e2e8f0;
+  }
+  .metric-cell:last-child {
+    border-inline-end: none;
+  }
+  .metric-lbl {
+    font-size: ${isAr ? "12.5px" : "10.5px"};
+    font-weight: 600;
+    color: #64748b;
+  }
+  .metric-val {
+    font-size: ${isAr ? "18px" : "16.5px"};
+    font-weight: 700;
+    margin-top: 4px;
     white-space: nowrap;
   }
+  .metric-hero {
+    background: #132238;
+    color: #ffffff;
+    border-top: 3px solid ${balancePositive ? "#e11d48" : "#10b981"};
+  }
+  .metric-hero .metric-lbl {
+    color: #cbd5e1;
+  }
+  .metric-hero .metric-val {
+    color: ${balancePositive ? "#fecdd3" : "#a7f3d0"};
+    font-size: ${isAr ? "21px" : "19px"};
+  }
+
+  /* Statement Table Typography */
   table.data-table th {
-    font-size: ${isAr ? "14px" : "12px"};
-    padding: ${isAr ? "11px 12px" : "9.5px 11px"};
+    font-size: ${isAr ? "13.5px" : "11.5px"};
+    padding: ${isAr ? "10px 12px" : "9px 11px"};
     text-align: ${isAr ? "right" : "left"};
   }
   table.data-table th.num-col {
     text-align: ${isAr ? "left" : "right"};
   }
   table.data-table td {
-    font-size: ${isAr ? "14.5px" : "13px"};
-    padding: ${isAr ? "9.5px 12px" : "8.5px 11px"};
+    font-size: ${isAr ? "13.5px" : "12.5px"};
+    padding: ${isAr ? "8.5px 12px" : "7.5px 11px"};
   }
   .date-cell {
-    width: 17%;
+    width: 16%;
     white-space: nowrap;
-    font-weight: 700;
+    font-weight: 600;
     color: #334155;
   }
   .desc-cell {
-    width: 39%;
-    font-weight: ${isAr ? "600" : "500"};
+    width: 44%;
   }
+  .desc-main {
+    font-weight: 600;
+    color: #0f172a;
+  }
+  .desc-detail {
+    color: #475569;
+    font-weight: 400;
+  }
+  .type-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-inline-end: 7px;
+    vertical-align: middle;
+  }
+  .dot-debt { background: #dc2626; }
+  .dot-credit { background: #059669; }
   .num-cell {
-    width: 22%;
+    width: 20%;
     text-align: ${isAr ? "left" : "right"};
     white-space: nowrap;
-    font-weight: 800;
+    font-weight: 700;
   }
   .dash { color: #cbd5e1; font-weight: 400; }
 
   .last-pay {
     background: #ecfdf5;
-    border: 2px solid #10b981;
-    border-radius: 12px;
-    padding: 14px 20px;
+    border: 1.5px solid #10b981;
+    border-radius: 10px;
+    padding: 13px 18px;
     margin-bottom: 16px;
     text-align: center;
     break-inside: avoid;
     page-break-inside: avoid;
   }
   .last-pay-none {
-    background: #f1f5f9;
-    border-color: #94a3b8;
-    color: #334155;
-    font-weight: 700;
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #475569;
+    font-weight: 600;
   }
   .last-pay-label {
-    font-size: ${isAr ? "13.5px" : "12px"};
-    font-weight: 800;
+    font-size: ${isAr ? "13px" : "11px"};
+    font-weight: 700;
     color: #047857;
   }
   .last-pay-text {
-    font-size: ${isAr ? "19px" : "17.5px"};
-    font-weight: 800;
+    font-size: ${isAr ? "17.5px" : "16px"};
+    font-weight: 700;
     color: #064e3b;
-    margin-top: 5px;
+    margin-top: 4px;
     line-height: 1.55;
   }
   .last-pay-amt {
     color: #047857;
-    font-weight: 900;
-    font-size: ${isAr ? "22px" : "20px"};
+    font-weight: 700;
+    font-size: ${isAr ? "20px" : "18.5px"};
   }
   .last-pay-date {
     color: #065f46;
-    font-weight: 900;
+    font-weight: 700;
   }
   .last-pay-sub {
-    font-size: ${isAr ? "12.5px" : "11.5px"};
+    font-size: ${isAr ? "12px" : "11px"};
     color: #047857;
-    margin-top: 4px;
+    margin-top: 3px;
   }
 
-  .bottom-totals {
-    margin-top: 14px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
+  .final-balance-bar {
+    margin-top: 10px;
+    border-radius: 9px;
+    background: #132238;
+    color: #ffffff;
+    padding: 12px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    border-inline-start: 4px solid ${balancePositive ? "#e11d48" : "#10b981"};
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  .bt-card {
-    border-radius: 10px;
-    padding: 11px 14px;
-    border: 1.5px solid #cbd5e1;
-    background: #f8fafc;
-    text-align: center;
+  .fb-lbl {
+    font-size: ${isAr ? "14px" : "12.5px"};
+    font-weight: 600;
+    color: #e2e8f0;
   }
-  .bt-card.debt-card { background: #fff1f2; border-color: #fecdd3; }
-  .bt-card.cred-card { background: #ecfdf5; border-color: #a7f3d0; }
-  .bt-card.bal-card  { background: #eff6ff; border-color: #93c5fd; }
-  .bt-lbl {
-    font-size: ${isAr ? "13px" : "11px"};
+  .fb-val {
+    font-size: ${isAr ? "21px" : "19px"};
     font-weight: 700;
-    color: #475569;
-  }
-  .bt-val {
-    font-size: ${isAr ? "17.5px" : "16px"};
-    font-weight: 900;
-    margin-top: 4px;
-    color: #0f172a;
+    color: ${balancePositive ? "#fecdd3" : "#a7f3d0"};
     white-space: nowrap;
   }
   .footer {
-    font-size: ${isAr ? "12.5px" : "10.5px"};
+    font-size: ${isAr ? "12px" : "10.5px"};
   }
 </style>
 </head>
 <body>
   <div class="page-wrap">
-    <div class="header-shell">
-      <div class="accent-strip"></div>
-      <div class="top-banner">
-        <div>
-          <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
-          <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
-          ${hdr.subLine ? `<div class="sub-meta">${escapeHtml(hdr.subLine)}</div>` : ""}
-        </div>
-        <div class="doc-badge">
-          <div class="doc-badge-title">${isAr ? "الفترة الزمنية" : "DÖNEM ARALIĞI"}</div>
-          <div class="doc-badge-period ltr-num">${escapeHtml(rangeLabel)}</div>
-          <div class="doc-badge-meta">${
-            isAr
-              ? `تاريخ الإصدار: <span class="ltr-num">${escapeHtml(todayStr)}</span>`
-              : `Düzenleme: <span class="ltr-num">${escapeHtml(todayStr)}</span>`
-          }</div>
-        </div>
+    <div class="top-rule">
+      <div class="top-rule-navy"></div>
+      <div class="top-rule-gold"></div>
+    </div>
+
+    <div class="letterhead">
+      <div>
+        <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
+        <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
+        ${hdr.subLine ? `<div class="sub-meta">${escapeHtml(hdr.subLine)}</div>` : ""}
+      </div>
+      <div class="meta-box">
+        <span class="meta-k">${isAr ? "الفترة الزمنية" : "Dönem"}</span>
+        <span class="meta-v ltr-num">${escapeHtml(rangeLabel)}</span>
+        <span class="meta-k">${isAr ? "تاريخ الإصدار" : "Düzenleme"}</span>
+        <span class="meta-v ltr-num">${escapeHtml(todayStr)}</span>
+        <span class="meta-k">${isAr ? "عدد الحركات" : "İşlem Sayısı"}</span>
+        <span class="meta-v ltr-num">${entries.length}</span>
       </div>
     </div>
 
-    <div class="summary-card">
-      <div>
-        <div class="cust-kicker">${isAr ? "اسم العميل" : "MÜŞTERİ BİLGİSİ"}</div>
-        <div class="cust-name">${escapeHtml(customer.full_name)}</div>
-        ${
-          customer.nickname || customer.phone
-            ? `<div class="cust-sub">${[
-                customer.nickname ? escapeHtml(customer.nickname) : "",
-                customer.phone ? `<span class="ltr-num">${escapeHtml(customer.phone)}</span>` : "",
-              ]
-                .filter(Boolean)
-                .join("  •  ")}</div>`
-            : ""
-        }
-      </div>
-      <div class="total-pill">
-        <div class="total-pill-label">${
-          customer.balance_kurus < 0
+    <div class="account-card">
+      <div class="account-head">
+        <div>
+          <div class="cust-kicker">${isAr ? "اسم العميل" : "Müşteri Bilgisi"}</div>
+          <div class="cust-name">${escapeHtml(customer.full_name)}</div>
+          ${
+            customer.nickname || customer.phone
+              ? `<div class="cust-sub">${[
+                  customer.nickname ? escapeHtml(customer.nickname) : "",
+                  customer.phone ? `<span class="ltr-num">${escapeHtml(customer.phone)}</span>` : "",
+                ]
+                  .filter(Boolean)
+                  .join("  •  ")}</div>`
+              : ""
+          }
+        </div>
+        <span class="status-chip">${
+          balancePositive
             ? isAr
-              ? "رصيد لصالح العميل"
-              : "MÜŞTERİ ALACAĞI"
+              ? "رصيد مستحق"
+              : "Açık Bakiye"
             : isAr
-            ? "إجمالي الدين الحالي"
-            : "TOPLAM GÜNCEL BORÇ"
-        }</div>
-        <div class="total-pill-val ltr-num">${escapeHtml(
-          formatWesternAmount(Math.abs(customer.balance_kurus))
-        )}</div>
+            ? "الحساب مسدد"
+            : "Borç Yok"
+        }</span>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric-cell">
+          <div class="metric-lbl">${isAr ? "مجموع المشتريات في الفترة" : "Dönem Alışverişi"}</div>
+          <div class="metric-val debt"><span class="ltr-num">${escapeHtml(formatWesternAmount(periodDebt))}</span></div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-lbl">${isAr ? "مجموع الدفعات في الفترة" : "Dönem Ödemesi"}</div>
+          <div class="metric-val credit"><span class="ltr-num">${escapeHtml(formatWesternAmount(periodCollection))}</span></div>
+        </div>
+        <div class="metric-cell metric-hero">
+          <div class="metric-lbl">${escapeHtml(balanceLabel)}</div>
+          <div class="metric-val"><span class="ltr-num">${escapeHtml(
+            formatWesternAmount(Math.abs(customer.balance_kurus))
+          )}</span></div>
+        </div>
       </div>
     </div>
 
@@ -776,22 +869,27 @@ export function buildCustomerStatementDocument(
             isAr ? "لا توجد حركات مسجلة في هذه الفترة" : "Seçilen tarih aralığında kayıt bulunmuyor"
           }</td></tr>`
         }
+        ${
+          entries.length > 0
+            ? `<tr class="total-row">
+                <td colspan="2">${isAr ? "إجمالي حركات الفترة" : "Dönem Toplamı"}</td>
+                <td class="num-cell debt"><span class="ltr-num">${escapeHtml(
+                  formatWesternAmount(periodDebt)
+                )}</span></td>
+                <td class="num-cell credit"><span class="ltr-num">${escapeHtml(
+                  formatWesternAmount(periodCollection)
+                )}</span></td>
+              </tr>`
+            : ""
+        }
       </tbody>
     </table>
 
-    <div class="bottom-totals">
-      <div class="bt-card debt-card">
-        <div class="bt-lbl">${isAr ? "مجموع المشتريات في الفترة" : "Dönem Alışverişi"}</div>
-        <div class="bt-val debt ltr-num">${escapeHtml(formatWesternAmount(periodDebt))}</div>
-      </div>
-      <div class="bt-card cred-card">
-        <div class="bt-lbl">${isAr ? "مجموع الدفعات في الفترة" : "Dönem Ödemesi"}</div>
-        <div class="bt-val credit ltr-num">${escapeHtml(formatWesternAmount(periodCollection))}</div>
-      </div>
-      <div class="bt-card bal-card">
-        <div class="bt-lbl">${isAr ? "الرصيد الحالي المتبقي" : "Güncel Kalan Bakiye"}</div>
-        <div class="bt-val ltr-num">${escapeHtml(formatWesternAmount(customer.balance_kurus))}</div>
-      </div>
+    <div class="final-balance-bar">
+      <span class="fb-lbl">${
+        isAr ? "الرصيد النهائي المتبقي على الحساب" : "Güncel Net Kalan Bakiye"
+      }</span>
+      <span class="fb-val ltr-num">${escapeHtml(formatWesternAmount(customer.balance_kurus))}</span>
     </div>
 
     <div class="footer">
@@ -817,7 +915,7 @@ export function buildCustomerStatementDocument(
 }
 
 /**
- * Builds Unified Executive HTML for the Shop Period Cash/Collection Report (Kasa & Tahsilat Raporu).
+ * Builds Executive HTML for the Shop Period Cash/Collection Report (Kasa & Tahsilat Raporu).
  */
 export function buildPeriodReportDocument(
   shopName: string,
@@ -848,7 +946,7 @@ export function buildPeriodReportDocument(
         <td style="text-align:center;" class="ltr-num">${t.tx_count}</td>
         <td style="text-align:right;font-weight:700;" class="debt ltr-num">${escapeHtml(formatWesternAmount(t.debt_kurus))}</td>
         <td style="text-align:right;font-weight:700;" class="credit ltr-num">${escapeHtml(formatWesternAmount(t.collection_kurus))}</td>
-        <td style="text-align:right;font-weight:800;" class="ltr-num">${escapeHtml(formatWesternAmount(t.net_kurus))}</td>
+        <td style="text-align:right;font-weight:700;" class="ltr-num">${escapeHtml(formatWesternAmount(t.net_kurus))}</td>
       </tr>`
     )
     .join("");
@@ -860,7 +958,7 @@ export function buildPeriodReportDocument(
       <tr>
         <td style="text-align:center;color:#64748b;font-weight:700;">${i + 1}</td>
         <td><strong>${escapeHtml(c.full_name)}</strong>${c.nickname ? ` <span style="color:#64748b;font-size:11px;">(${escapeHtml(c.nickname)})</span>` : ""}</td>
-        <td style="text-align:right;font-weight:800;" class="debt ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
+        <td style="text-align:right;font-weight:700;" class="debt ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
       </tr>`
     )
     .join("");
@@ -872,7 +970,7 @@ export function buildPeriodReportDocument(
       <tr>
         <td style="text-align:center;color:#64748b;font-weight:700;">${i + 1}</td>
         <td><strong>${escapeHtml(c.full_name)}</strong><div style="font-size:10.5px;color:#64748b;">Son ödeme: ${escapeHtml(c.last_payment_at ? formatWesternDateOnly(c.last_payment_at) : "Yok")}</div></td>
-        <td style="text-align:right;font-weight:800;color:#b45309;" class="ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
+        <td style="text-align:right;font-weight:700;color:#b45309;" class="ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
       </tr>`
     )
     .join("");
@@ -884,8 +982,8 @@ export function buildPeriodReportDocument(
 <title>Kasa_Raporu_${escapeHtml(report.start_date)}_${escapeHtml(report.end_date)}</title>
 <style>
   @page { size: A4 portrait; margin: 12mm 11mm; }
-  ${UNIFIED_PDF_CSS}
-  body { font-family: 'Segoe UI', 'Trebuchet MS', Arial, sans-serif; font-size: 12.5px; }
+  ${BANKING_PDF_CSS}
+  body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Arabic', 'Segoe UI', sans-serif; font-size: 12.5px; }
   .pay-strip {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -893,15 +991,15 @@ export function buildPeriodReportDocument(
     margin-bottom: 12px;
   }
   .pay-box {
-    border: 1px solid #cbd5e1;
-    border-radius: 10px;
+    border: 1px solid #dce3ec;
+    border-radius: 9px;
     padding: 10px 14px;
     background: #f8fafc;
   }
-  .pay-lbl { font-size: 10.5px; font-weight: 700; color: #475569; }
-  .pay-val { font-size: 15.5px; font-weight: 900; margin-top: 3px; color: #0f172a; white-space: nowrap; }
+  .pay-lbl { font-size: 10.5px; font-weight: 600; color: #475569; }
+  .pay-val { font-size: 15.5px; font-weight: 700; margin-top: 3px; color: #0f172a; white-space: nowrap; }
   .ratio-bar {
-    height: 8px;
+    height: 7px;
     border-radius: 99px;
     overflow: hidden;
     display: flex;
@@ -913,19 +1011,24 @@ export function buildPeriodReportDocument(
 </head>
 <body>
   <div class="page-wrap">
-    <div class="header-shell">
-      <div class="accent-strip"></div>
-      <div class="top-banner">
-        <div>
-          <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
-          <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
-          <div class="sub-meta">${escapeHtml(hdr.subLine || "Dönemlik Finansal Özet & Tahsilat Dağılımı")}</div>
-        </div>
-        <div class="doc-badge">
-          <div class="doc-badge-title">RAPOR DÖNEMİ</div>
-          <div class="doc-badge-period ltr-num">${escapeHtml(periodLabel)}</div>
-          <div class="doc-badge-meta">${report.entry_count} geçerli işlem · ${escapeHtml(todayStr)}</div>
-        </div>
+    <div class="top-rule">
+      <div class="top-rule-navy"></div>
+      <div class="top-rule-gold"></div>
+    </div>
+
+    <div class="letterhead">
+      <div>
+        <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
+        <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
+        <div class="sub-meta">${escapeHtml(hdr.subLine || "Dönemlik Finansal Özet & Tahsilat Dağılımı")}</div>
+      </div>
+      <div class="meta-box">
+        <span class="meta-k">Rapor Dönemi</span>
+        <span class="meta-v ltr-num">${escapeHtml(periodLabel)}</span>
+        <span class="meta-k">Geçerli İşlem</span>
+        <span class="meta-v ltr-num">${report.entry_count}</span>
+        <span class="meta-k">Düzenleme</span>
+        <span class="meta-v ltr-num">${escapeHtml(todayStr)}</span>
       </div>
     </div>
 
@@ -960,9 +1063,9 @@ export function buildPeriodReportDocument(
     ${
       report.total_collection_kurus > 0
         ? `<div class="ratio-bar">
-            <div style="width:${cashPct}%;background:#10b981;"></div>
-            <div style="width:${cardPct}%;background:#2563eb;"></div>
-            <div style="width:${transferPct}%;background:#f59e0b;"></div>
+            <div style="width:${cashPct}%;background:#047857;"></div>
+            <div style="width:${cardPct}%;background:#1d4ed8;"></div>
+            <div style="width:${transferPct}%;background:#c6923a;"></div>
           </div>`
         : ""
     }
@@ -1015,7 +1118,7 @@ export function buildPeriodReportDocument(
 }
 
 /**
- * Builds Unified Executive HTML for the Shop-Wide & Customer-Ranked Statistics Report.
+ * Builds Executive HTML for the Shop-Wide & Customer-Ranked Statistics Report.
  */
 export function buildStatisticsReportDocument(
   shopName: string,
@@ -1056,7 +1159,7 @@ export function buildStatisticsReportDocument(
         <td><strong>${escapeHtml(c.full_name)}</strong></td>
         <td style="text-align:right;font-weight:700;" class="debt ltr-num">${escapeHtml(formatWesternAmount(c.total_debit_kurus))}</td>
         <td style="text-align:right;font-weight:700;" class="credit ltr-num">${escapeHtml(formatWesternAmount(c.total_credit_kurus))}</td>
-        <td style="text-align:right;font-weight:800;" class="ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
+        <td style="text-align:right;font-weight:700;" class="ltr-num">${escapeHtml(formatWesternAmount(c.balance_kurus))}</td>
       </tr>`
       )
       .join("");
@@ -1068,26 +1171,31 @@ export function buildStatisticsReportDocument(
 <title>Istatistikler_${escapeHtml(todayStr)}</title>
 <style>
   @page { size: A4 portrait; margin: 12mm 11mm; }
-  ${UNIFIED_PDF_CSS}
-  body { font-family: 'Segoe UI', 'Trebuchet MS', Arial, sans-serif; font-size: 12px; }
+  ${BANKING_PDF_CSS}
+  body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Arabic', 'Segoe UI', sans-serif; font-size: 12px; }
   .kpi-val { font-size: 14.5px; }
 </style>
 </head>
 <body>
   <div class="page-wrap">
-    <div class="header-shell">
-      <div class="accent-strip"></div>
-      <div class="top-banner">
-        <div>
-          <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
-          <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
-          <div class="sub-meta">${escapeHtml(hdr.subLine || "Tüm zamanlar ciro, tahsilat performansı ve müşteri sıralamaları")}</div>
-        </div>
-        <div class="doc-badge">
-          <div class="doc-badge-title">GENEL ANALİZ</div>
-          <div class="doc-badge-period">${customers.length} AKTİF CARİ</div>
-          <div class="doc-badge-meta">Düzenleme: <span class="ltr-num">${escapeHtml(todayStr)}</span></div>
-        </div>
+    <div class="top-rule">
+      <div class="top-rule-navy"></div>
+      <div class="top-rule-gold"></div>
+    </div>
+
+    <div class="letterhead">
+      <div>
+        <div class="brand-kicker">${escapeHtml(hdr.kicker)}</div>
+        <h1 class="shop-title">${escapeHtml(hdr.mainTitle)}</h1>
+        <div class="sub-meta">${escapeHtml(hdr.subLine || "Tüm zamanlar ciro, tahsilat performansı ve müşteri sıralamaları")}</div>
+      </div>
+      <div class="meta-box">
+        <span class="meta-k">Aktif Cari</span>
+        <span class="meta-v ltr-num">${customers.length}</span>
+        <span class="meta-k">Tahsilat Oranı</span>
+        <span class="meta-v ltr-num">%${rate.toFixed(1)}</span>
+        <span class="meta-k">Düzenleme</span>
+        <span class="meta-v ltr-num">${escapeHtml(todayStr)}</span>
       </div>
     </div>
 

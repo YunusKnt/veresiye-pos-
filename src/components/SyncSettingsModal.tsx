@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Cloud, FolderSync, MessageCircle, RefreshCw, UserPlus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Cloud, FolderSync, MessageCircle, RefreshCw, UserPlus, X } from "lucide-react";
 import { api } from "../lib/api";
 import { formatDateTR } from "../lib/format";
 import { openOwnerDailyBackupWhatsApp } from "../lib/whatsapp";
@@ -34,6 +34,7 @@ export function SyncSettingsModal({
   const [supabaseUrl, setSupabaseUrl] = useState(syncStatus?.supabase_url ?? "");
   const [supabaseKey, setSupabaseKey] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [showAdvancedCloud, setShowAdvancedCloud] = useState(Boolean(syncStatus?.is_configured));
 
   // Google Drive / OneDrive auto-mirror backup & Owner WhatsApp backup phone
   const [mirrorDir, setMirrorDir] = useState("");
@@ -147,8 +148,8 @@ export function SyncSettingsModal({
       <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <Cloud className="h-5 w-5 text-blue-600" />
-            <h2 className="text-lg font-bold">Yedekleme, Google Drive, Bulut &amp; Ekip</h2>
+            <FolderSync className="h-5 w-5 text-emerald-600" />
+            <h2 className="text-lg font-bold">Otomatik Yedek &amp; Ekip</h2>
           </div>
           <button
             type="button"
@@ -232,71 +233,18 @@ export function SyncSettingsModal({
             </button>
           </form>
 
-          {/* Sync Status Summary */}
-          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
-            <div className="text-xs">
-              <div className="font-bold">
-                Bulut Durumu:{" "}
-                {syncStatus?.status === "synced"
-                  ? "Senkronize"
-                  : syncStatus?.status === "error"
-                  ? "Hata"
-                  : `Çevrimdışı (${syncStatus?.pending_count ?? 0} kayıt bekliyor)`}
-              </div>
-              <div className="mt-0.5 text-slate-500">
-                Son senkronizasyon: {formatDateTR(syncStatus?.last_synced_at ?? null)}
-              </div>
-              {syncStatus?.last_error && (
-                <div className="mt-1 text-rose-600">{syncStatus.last_error}</div>
-              )}
-            </div>
-            <button
-              type="button"
-              disabled={syncing || !syncStatus?.is_configured}
-              onClick={() => void handleSyncNow()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              Şimdi Senkronize Et
-            </button>
-          </div>
-
-          {/* Supabase Config */}
-          <form onSubmit={(e) => void handleSaveCloud(e)} className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              Supabase / PostgreSQL Bulut Bağlantısı
-            </h3>
-            <input
-              type="url"
-              value={supabaseUrl}
-              onChange={(e) => setSupabaseUrl(e.target.value)}
-              placeholder="https://proje-id.supabase.co"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-            <input
-              type="password"
-              value={supabaseKey}
-              onChange={(e) => setSupabaseKey(e.target.value)}
-              placeholder="Supabase Anon / Publishable Key"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-            <button
-              type="submit"
-              className="rounded-lg border border-slate-300 px-4 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-            >
-              Bağlantıyı Kaydet
-            </button>
-          </form>
-
           {/* Admin-Only Cashier Creation */}
           {activeUser.role === "admin" && (
             <form
               onSubmit={(e) => void handleAddCashier(e)}
-              className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800"
+              className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50"
             >
-              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                <UserPlus className="h-4 w-4" /> Yeni Kasiyer Hesabı Ekle (Admin)
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                <UserPlus className="h-4 w-4 text-blue-600" /> Yeni Kasiyer Hesabı Ekle (Admin)
               </h3>
+              <p className="text-[11px] text-slate-500">
+                Dükkanda kasa başında çalışan başka biri varsa kendi 4 haneli PIN kodu ile giriş yapması için hesap ekleyebilirsiniz.
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -304,7 +252,7 @@ export function SyncSettingsModal({
                   value={cashierName}
                   onChange={(e) => setCashierName(e.target.value)}
                   placeholder="Ad Soyad"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
                 <input
                   type="text"
@@ -312,7 +260,7 @@ export function SyncSettingsModal({
                   value={cashierContact}
                   onChange={(e) => setCashierContact(e.target.value)}
                   placeholder="Telefon veya E-posta"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
                 <input
                   type="password"
@@ -320,7 +268,7 @@ export function SyncSettingsModal({
                   value={cashierPassword}
                   onChange={(e) => setCashierPassword(e.target.value)}
                   placeholder="Şifre (min 4 karakter)"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
                 <input
                   type="text"
@@ -329,7 +277,7 @@ export function SyncSettingsModal({
                   value={cashierPin}
                   onChange={(e) => setCashierPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
                   placeholder="4 Haneli Kasa PIN"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
               <button
@@ -340,6 +288,92 @@ export function SyncSettingsModal({
               </button>
             </form>
           )}
+
+          {/* Optional Advanced Multi-PC Cloud Sync Accordion (Hidden by default) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedCloud((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
+            >
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <Cloud className="h-4 w-4 text-slate-400" />
+                  Gelişmiş: Çoklu Bilgisayar Bulut Bağlantısı (İsteğe Bağlı)
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  İleride birden fazla kasa bilgisayarı bağlamak isterseniz buradan açabilirsiniz. Tek bilgisayar + Google Drive için gerekmez.
+                </p>
+              </div>
+              {showAdvancedCloud ? (
+                <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+              )}
+            </button>
+
+            {showAdvancedCloud && (
+              <div className="space-y-4 border-t border-slate-200 p-4 dark:border-slate-800">
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+                  <div className="text-xs">
+                    <div className="font-bold">
+                      Bulut Durumu:{" "}
+                      {!syncStatus?.is_configured
+                        ? "Kapalı (Yerel + Google Drive Modu)"
+                        : syncStatus.status === "synced"
+                        ? "Senkronize"
+                        : syncStatus.status === "error"
+                        ? "Hata"
+                        : `Beklemede (${syncStatus.pending_count ?? 0} kayıt)`}
+                    </div>
+                    {syncStatus?.is_configured && (
+                      <div className="mt-0.5 text-slate-500">
+                        Son senkronizasyon: {formatDateTR(syncStatus?.last_synced_at ?? null)}
+                      </div>
+                    )}
+                    {syncStatus?.last_error && (
+                      <div className="mt-1 text-rose-600">{syncStatus.last_error}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncing || !syncStatus?.is_configured}
+                    onClick={() => void handleSyncNow()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                    Şimdi Senkronize Et
+                  </button>
+                </div>
+
+                <form onSubmit={(e) => void handleSaveCloud(e)} className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Supabase / PostgreSQL Bulut Bağlantısı
+                  </h3>
+                  <input
+                    type="url"
+                    value={supabaseUrl}
+                    onChange={(e) => setSupabaseUrl(e.target.value)}
+                    placeholder="https://proje-id.supabase.co"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <input
+                    type="password"
+                    value={supabaseKey}
+                    onChange={(e) => setSupabaseKey(e.target.value)}
+                    placeholder="Supabase Anon / Publishable Key"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg border border-slate-300 px-4 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    Bağlantıyı Kaydet
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

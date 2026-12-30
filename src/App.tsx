@@ -7,13 +7,12 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
-  Cloud,
-  CloudOff,
   DatabaseBackup,
   DownloadCloud,
   ExternalLink,
   FileUp,
   FolderOpen,
+  FolderSync,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -235,14 +234,22 @@ export function App() {
     }, 30);
   }, []);
 
+  const formatBackupHHmm = (iso: string | null | undefined): string | null => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
   const refreshData = useCallback(async (shopId: string) => {
-    const [ctx, st, s, list, d, sh] = await Promise.all([
+    const [ctx, st, s, list, d, sh, bs] = await Promise.all([
       api.getSessionContext().catch(() => null),
       api.getSyncStatus(shopId),
       api.getDashboardSummary(shopId),
       api.listCustomersWithBalances(shopId, "", "tumu"),
       api.listRecoverableDrafts(),
       api.getShopSettings(shopId).catch(() => null),
+      api.getBackupSettings().catch(() => null),
     ]);
     if (ctx) setSessionCtx(ctx);
     setSyncStatus(st);
@@ -250,6 +257,10 @@ export function App() {
     setAllCustomers(list);
     setDrafts(d);
     if (sh) setShopSettings(sh);
+    const syncedTime = formatBackupHHmm(bs?.last_tx_backup_at);
+    if (syncedTime) {
+      setLastBackupTime((prev) => prev ?? syncedTime);
+    }
   }, []);
 
   // All non-archived customers for modals, statistics, and WhatsApp summary
@@ -316,11 +327,17 @@ export function App() {
             return tokens.every((tok) => hay.includes(tok));
           });
 
+    const maxValidIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+    const normTxDate = (iso: string | null) => {
+      if (!iso) return "";
+      return iso > maxValidIso ? `0000-future-${iso}` : iso;
+    };
+
     arr.sort((a, b) => {
       switch (sortBy) {
         case "last_tx_desc": {
-          const ta = a.last_tx_at ?? "";
-          const tb = b.last_tx_at ?? "";
+          const ta = normTxDate(a.last_tx_at);
+          const tb = normTxDate(b.last_tx_at);
           if (tb !== ta) return tb.localeCompare(ta);
           return b.balance_kurus - a.balance_kurus;
         }
@@ -601,7 +618,7 @@ export function App() {
     }
   };
 
-  reloadAllRef.current = () => reloadAll(false, true);
+  reloadAllRef.current = () => reloadAll(true, true);
 
   const handleSafeFlushAndBackup = async () => {
     try {
@@ -643,12 +660,13 @@ export function App() {
     );
   }
 
-  const syncDot =
-    syncStatus?.status === "synced"
-      ? "bg-emerald-500"
-      : syncStatus?.status === "error"
-      ? "bg-rose-500"
-      : "bg-amber-500";
+  const syncDot = !syncStatus?.is_configured
+    ? null
+    : syncStatus.status === "synced"
+    ? "bg-emerald-500"
+    : syncStatus.status === "error"
+    ? "bg-rose-500"
+    : "bg-amber-500";
 
   return (
     <div
@@ -732,7 +750,9 @@ export function App() {
                 onClick={() => setModal({ kind: "sync_settings" })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
               >
-                <span className={`h-2 w-2 rounded-full ${syncDot}`} /> Ekip/Bulut
+                <FolderSync className="h-3.5 w-3.5 text-emerald-600" />
+                Yedek &amp; Ekip
+                {syncDot && <span className={`h-2 w-2 rounded-full ${syncDot}`} />}
               </button>
               <button
                 type="button"
@@ -912,14 +932,10 @@ export function App() {
                 className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <span className="flex items-center gap-2.5">
-                  {syncStatus?.status === "synced" ? (
-                    <Cloud className="h-4 w-4 shrink-0 text-emerald-500" />
-                  ) : (
-                    <CloudOff className="h-4 w-4 shrink-0 text-amber-500" />
-                  )}
-                  <span>Ekip &amp; Bulut</span>
+                  <FolderSync className="h-4 w-4 shrink-0 text-emerald-500" />
+                  <span>Otomatik Yedek &amp; Ekip</span>
                 </span>
-                <span className={`h-2 w-2 rounded-full ${syncDot}`} />
+                {syncDot && <span className={`h-2 w-2 rounded-full ${syncDot}`} />}
               </button>
 
               <button

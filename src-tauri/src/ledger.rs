@@ -1451,4 +1451,67 @@ mod accounting_tests {
         assert_eq!(bal.entry_count, 1);
         assert!(bal.last_payment_at.is_none());
     }
+
+    #[test]
+    fn future_typo_dates_do_not_hijack_last_tx_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        let (shop_id, admin_id, device_id) =
+            bootstrap_local_shop(&mut conn, "Test Market", "Admin", "admin@test").unwrap();
+
+        let cust = create_customer(
+            &mut conn,
+            CreateCustomerInput {
+                shop_id: shop_id.clone(),
+                full_name: "Legacy Typo Cust".into(),
+                nickname: None,
+                phone: None,
+                address: None,
+                note: None,
+                credit_limit_kurus: 0,
+                due_days: 30,
+                created_by: admin_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let d_normal = record_debt(
+            &mut conn,
+            RecordDebtInput {
+                shop_id: shop_id.clone(),
+                customer_id: cust.customer_id.clone(),
+                amount_kurus: 10_000,
+                note: Some("Normal".into()),
+                items: vec![],
+                created_by: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let d_future = record_debt(
+            &mut conn,
+            RecordDebtInput {
+                shop_id: shop_id.clone(),
+                customer_id: cust.customer_id.clone(),
+                amount_kurus: 5_000,
+                note: Some("Typo 2081".into()),
+                items: vec![],
+                created_by: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        // Simulate corrupted legacy .exa timestamp from year 2081
+        conn.execute(
+            "UPDATE ledger_entries SET created_at = '2081-05-02T12:00:00+03:00' WHERE id = ?1",
+            params![d_future.id],
+        )
+        .unwrap();
+
+        let bal = get_customer_balance(&conn, &cust.customer_id).unwrap();
+        assert_eq!(bal.balance_kurus, 15_000);
+        assert_eq!(bal.last_tx_at.as_deref(), Some(d_normal.created_at.as_str()));
+    }
 }

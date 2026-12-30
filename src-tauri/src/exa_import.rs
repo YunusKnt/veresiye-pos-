@@ -418,15 +418,24 @@ fn format_legacy_timestamp(date_str: &str, time_str: &str, fallback_iso: &str) -
     let d = date_str.trim();
     let t = time_str.trim();
     if d.len() == 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-' {
-        let time_part = if t.len() == 8 && t.as_bytes()[2] == b':' {
-            t
-        } else {
-            "12:00:00"
-        };
-        format!("{}T{}+03:00", d, time_part)
-    } else {
-        fallback_iso.to_string()
+        let year_ok = d[0..4]
+            .parse::<i32>()
+            .ok()
+            .map(|y| {
+                let max_year = chrono::Datelike::year(&chrono::Utc::now()) + 1;
+                (1990..=max_year).contains(&y)
+            })
+            .unwrap_or(false);
+        if year_ok {
+            let time_part = if t.len() == 8 && t.as_bytes()[2] == b':' {
+                t
+            } else {
+                "12:00:00"
+            };
+            return format!("{}T{}+03:00", d, time_part);
+        }
     }
+    fallback_iso.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

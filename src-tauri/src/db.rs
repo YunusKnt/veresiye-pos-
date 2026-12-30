@@ -11,6 +11,7 @@ use crate::models::DbHealthStatus;
 const MIGRATION_001_SQL: &str = include_str!("../migrations/001_initial_schema.sql");
 const MIGRATION_002_SQL: &str = include_str!("../migrations/002_auth_and_sync.sql");
 const MIGRATION_003_SQL: &str = include_str!("../migrations/003_accuracy_and_archives.sql");
+const MIGRATION_004_SQL: &str = include_str!("../migrations/004_safe_last_tx_dates.sql");
 
 pub struct AppState {
     pub conn: Mutex<Connection>,
@@ -145,6 +146,21 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         tx.execute_batch(MIGRATION_003_SQL)?;
         tx.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (3, '003_accuracy_and_archives', ?1)",
+            params![now_iso8601()],
+        )?;
+        tx.commit()?;
+    }
+
+    let v4: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",
+        [],
+        |row| row.get(0),
+    )?;
+    if v4 == 0 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_004_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (4, '004_safe_last_tx_dates', ?1)",
             params![now_iso8601()],
         )?;
         tx.commit()?;
