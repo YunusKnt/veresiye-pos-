@@ -81,6 +81,7 @@ export function StatisticsModal({
   onClose,
 }: StatisticsModalProps) {
   const [tab, setTab] = useState<StatTab>("top_debt_alltime");
+  const [listLimit, setListLimit] = useState<20 | 50 | 0>(20);
   const [trendReport, setTrendReport] = useState<PeriodReport | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -118,8 +119,8 @@ export function StatisticsModal({
     } else {
       arr.sort((a, b) => b.balance_kurus - a.balance_kurus);
     }
-    return arr.slice(0, 20);
-  }, [customers, tab]);
+    return listLimit === 0 ? arr : arr.slice(0, listLimit);
+  }, [customers, tab, listLimit]);
 
   const maxMetric = useMemo(() => {
     if (rankedList.length === 0) return 1;
@@ -144,14 +145,14 @@ export function StatisticsModal({
   );
 
   const handlePreview = () => {
-    const doc = buildStatisticsReportDocument(shopName, summary, customers, shopSettings);
+    const doc = buildStatisticsReportDocument(shopName, summary, customers, shopSettings, listLimit);
     onPreviewReport(doc, () => exportStatisticsXlsx(shopName, summary, customers, false));
   };
 
   const handleDownloadPdf = async () => {
     setBusy(true);
     try {
-      const doc = buildStatisticsReportDocument(shopName, summary, customers, shopSettings);
+      const doc = buildStatisticsReportDocument(shopName, summary, customers, shopSettings, listLimit);
       const saved = await saveReportDocumentAsPdf(doc, false);
       onNotify("İstatistik PDF raporu İndirilenler'e kaydedildi.", "success", saved);
     } catch (err) {
@@ -316,41 +317,66 @@ export function StatisticsModal({
             </div>
           )}
 
-          {/* Customer-based Ranking Tabs */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setTab("top_debt_alltime")}
-              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === "top_debt_alltime"
-                  ? "bg-rose-600 text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-              }`}
-            >
-              En Çok Borç Verilenler (Tüm Zamanlar)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("top_paid_alltime")}
-              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === "top_paid_alltime"
-                  ? "bg-emerald-600 text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-              }`}
-            >
-              En Çok Tahsilat Yapanlar (Tüm Zamanlar)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("top_current_balance")}
-              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === "top_current_balance"
-                  ? "bg-blue-600 text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-              }`}
-            >
-              Güncel Bakiyesi En Yüksekler
-            </button>
+          {/* Customer-based Ranking Tabs + List Limit Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setTab("top_debt_alltime")}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  tab === "top_debt_alltime"
+                    ? "bg-rose-600 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                En Çok Borç Verilenler (Tüm Zamanlar)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("top_paid_alltime")}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  tab === "top_paid_alltime"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                En Çok Tahsilat Yapanlar (Tüm Zamanlar)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("top_current_balance")}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  tab === "top_current_balance"
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                Güncel Bakiyesi En Yüksekler
+              </button>
+            </div>
+
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold dark:border-slate-700 dark:bg-slate-800">
+              {(
+                [
+                  [20, "İlk 20"],
+                  [50, "İlk 50"],
+                  [0, `Tümü (${customers.length})`],
+                ] as const
+              ).map(([lim, lbl]) => (
+                <button
+                  key={lim}
+                  type="button"
+                  onClick={() => setListLimit(lim)}
+                  className={`rounded-lg px-2.5 py-1 transition ${
+                    listLimit === lim
+                      ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Ranked Table with Visual Share Bar */}

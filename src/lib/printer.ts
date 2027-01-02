@@ -16,6 +16,8 @@ export interface PrintStatementOptions {
   startDate?: string; // YYYY-MM-DD
   endDate?: string; // YYYY-MM-DD
   highlightLastPayment?: boolean;
+  /** When true, filters strictly by timestamp/order from the last payment onward (excludes same-day pre-payment purchases). */
+  sinceLastPayment?: boolean;
   shopSettings?: ShopSettings | null;
 }
 
@@ -140,6 +142,18 @@ function formatMonthTR(ym: string): string {
   return months[idx] ? `${months[idx]} ${y}` : ym;
 }
 
+function entryTimeMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+/** Chronological comparator ascending (oldest first) handling mixed timezones + UUIDv7 tie-breaking. */
+export function compareEntriesAsc(a: LedgerEntryRecord, b: LedgerEntryRecord): number {
+  const diff = entryTimeMs(a.created_at) - entryTimeMs(b.created_at);
+  if (diff !== 0) return diff;
+  return a.id.localeCompare(b.id);
+}
+
 export function filterEntriesByDate(
   entries: LedgerEntryRecord[],
   startDate?: string,
@@ -163,9 +177,35 @@ export function findLastPayment(entries: LedgerEntryRecord[]): LedgerEntryRecord
   for (const e of entries) {
     if (e.is_voided || e.entry_type === "iptal") continue;
     if (e.signed_amount_kurus >= 0) continue;
-    if (!last || e.created_at > last.created_at) last = e;
+    if (!last || compareEntriesAsc(last, e) < 0) last = e;
   }
   return last;
+}
+
+/**
+ * Unified statement entry filter:
+ * - In `sinceLastPayment` mode: includes the last payment itself as the bottom anchor row
+ *   plus ONLY entries strictly AFTER that payment's timestamp/order (so same-day purchases
+ *   made BEFORE the payment are NEVER leaked into the statement).
+ * - Otherwise: standard local calendar date range filter.
+ * Always returns entries sorted newest-first.
+ */
+export function filterEntriesForStatement(
+  allEntries: LedgerEntryRecord[],
+  options: Pick<PrintStatementOptions, "startDate" | "endDate" | "sinceLastPayment" | "highlightLastPayment"> = {}
+): LedgerEntryRecord[] {
+  const active = allEntries.filter((e) => !e.is_voided && e.entry_type !== "iptal");
+  let filtered: LedgerEntryRecord[];
+  const useLastPayMode = Boolean(options.sinceLastPayment || options.highlightLastPayment);
+  const lastPay = useLastPayMode ? findLastPayment(active) : null;
+
+  if (useLastPayMode && lastPay) {
+    filtered = active.filter((e) => e.id === lastPay.id || compareEntriesAsc(lastPay, e) < 0);
+  } else {
+    filtered = filterEntriesByDate(active, options.startDate, options.endDate);
+  }
+
+  return filtered.sort((a, b) => compareEntriesAsc(b, a));
 }
 
 /**
@@ -434,7 +474,7 @@ export function buildCustomerStatementDocument(
     "كشف حساب عميل"
   );
 
-  const entries = filterEntriesByDate(allEntries, options.startDate, options.endDate);
+  const entries = filterEntriesForStatement(allEntries, options);
   const todayStr = formatWesternDateOnly(new Date().toISOString());
 
   let periodDebt = 0;
@@ -444,8 +484,13 @@ export function buildCustomerStatementDocument(
     else periodCollection += -e.signed_amount_kurus;
   }
 
+  const useLastPayBanner = Boolean(options.highlightLastPayment || options.sinceLastPayment);
+  const lastPay = useLastPayBanner ? findLastPayment(allEntries) : null;
+
   const rangeLabel =
-    options.startDate && options.endDate
+    useLastPayBanner && lastPay
+      ? `${formatWesternDateOnly(lastPay.created_at)} – ${todayStr}`
+      : options.startDate && options.endDate
       ? `${formatWesternDateOnly(options.startDate)} – ${formatWesternDateOnly(options.endDate)}`
       : options.startDate
       ? `${formatWesternDateOnly(options.startDate)} – ${todayStr}`
@@ -455,8 +500,15 @@ export function buildCustomerStatementDocument(
       ? "كامل الحساب"
       : "Tüm Kayıtlar";
 
-  const lastPay = options.highlightLastPayment ? findLastPayment(allEntries) : null;
-  const lastPayHtml = options.highlightLastPayment
+  // Net change strictly AFTER last payment (used to show exact remaining balance right after last payment)
+  const netAfterLastPay = lastPay
+    ? entries
+        .filter((e) => e.id !== lastPay.id)
+        .reduce((acc, e) => acc + e.signed_amount_kurus, 0)
+    : 0;
+  const remainingRightAfterLastPay = customer.balance_kurus - netAfterLastPay;
+
+  const lastPayHtml = useLastPayBanner
     ? lastPay
       ? `<div class="last-pay">
           <div class="last-pay-label">${isAr ? "آخر دفعة مستلمة" : "SON ÖDEME (TAHSİLAT)"}</div>
@@ -474,9 +526,25 @@ export function buildCustomerStatementDocument(
                 )}</span> tutarında ödeme alınmıştır.`
           }</div>
           <div class="last-pay-sub">${
-            isAr
-              ? "الجدول أدناه يعرض الحركات اعتباراً من تاريخ آخر دفعة"
-              : "Aşağıdaki döküm son ödeme tarihinden itibaren listelenmiştir."
+            remainingRightAfterLastPay !== 0
+              ? isAr
+                ? `الرصيد المتبقي بعد الدفعة: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(remainingRightAfterLastPay)
+                  )}</strong>  +  المشتريات اللاحقة: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(periodDebt)
+                  )}</strong>  =  إجمالي الدين الحالي: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(customer.balance_kurus)
+                  )}</strong>`
+                : `Ödeme sonrası kalan önceki bakiye: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(remainingRightAfterLastPay)
+                  )}</strong>  +  Sonraki alışverişler: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(periodDebt)
+                  )}</strong>  =  Güncel Borç: <strong class="ltr-num">${escapeHtml(
+                    formatWesternAmount(customer.balance_kurus)
+                  )}</strong>`
+              : isAr
+              ? "تم تصفية الحساب السابق بهذه الدفعة؛ الجدول أدناه يعرض الحركات اللاحقة فقط."
+              : "Önceki hesap bu ödeme ile sıfırlanmıştır; aşağıdaki döküm yalnızca son ödemeden sonraki alışverişleri içerir."
           }</div>
         </div>`
       : `<div class="last-pay last-pay-none">${
@@ -1124,7 +1192,8 @@ export function buildStatisticsReportDocument(
   shopName: string,
   summary: DashboardSummary | null,
   customers: CustomerBalance[],
-  shopSettings?: ShopSettings | null
+  shopSettings?: ShopSettings | null,
+  maxRows = 20
 ): ReportDocumentPayload {
   const todayStr = formatWesternDateOnly(new Date().toISOString());
   const hdr = resolveHeaderTitles(
@@ -1140,15 +1209,22 @@ export function buildStatisticsReportDocument(
   const rate =
     allTimeDebt > 0 ? Math.min(100, Math.round((allTimeCollection / allTimeDebt) * 1000) / 10) : 0;
 
-  const topDebtors = [...customers]
-    .sort((a, b) => b.balance_kurus - a.balance_kurus)
-    .slice(0, 20);
-  const topAllTimeDebt = [...customers]
-    .sort((a, b) => b.total_debit_kurus - a.total_debit_kurus)
-    .slice(0, 15);
-  const topPayers = [...customers]
-    .sort((a, b) => b.total_credit_kurus - a.total_credit_kurus)
-    .slice(0, 15);
+  const take = <T,>(arr: T[], fallback: number) =>
+    maxRows === 0 ? arr : arr.slice(0, maxRows > 0 ? maxRows : fallback);
+
+  const topDebtors = take(
+    [...customers].sort((a, b) => b.balance_kurus - a.balance_kurus),
+    20
+  );
+  const topAllTimeDebt = take(
+    [...customers].sort((a, b) => b.total_debit_kurus - a.total_debit_kurus),
+    15
+  );
+  const topPayers = take(
+    [...customers].sort((a, b) => b.total_credit_kurus - a.total_credit_kurus),
+    15
+  );
+  const limitLabel = (n: number) => (maxRows === 0 ? `Tüm ${n} cari` : `İlk ${n} cari`);
 
   const renderRows = (list: CustomerBalance[]) =>
     list
@@ -1218,19 +1294,19 @@ export function buildStatisticsReportDocument(
       </div>
     </div>
 
-    <div class="section-hdr"><div class="section-title">1. Güncel Bakiyesi En Yüksek 20 Müşteri</div><div class="section-meta">İlk 20 cari</div></div>
+    <div class="section-hdr"><div class="section-title">1. Güncel Bakiyesi En Yüksek Müşteriler</div><div class="section-meta">${limitLabel(topDebtors.length)}</div></div>
     <table class="data-table">
       <thead><tr><th style="width:36px;text-align:center;">#</th><th style="text-align:left;">Müşteri</th><th style="text-align:right;width:21%;">Top. Borç</th><th style="text-align:right;width:21%;">Top. Tahsilat</th><th style="text-align:right;width:21%;">Güncel Bakiye</th></tr></thead>
       <tbody>${renderRows(topDebtors)}</tbody>
     </table>
 
-    <div class="section-hdr"><div class="section-title">2. Tüm Zamanlarda En Çok Borç Verilen 15 Müşteri</div><div class="section-meta">İlk 15 cari</div></div>
+    <div class="section-hdr"><div class="section-title">2. Tüm Zamanlarda En Çok Borç Verilen Müşteriler</div><div class="section-meta">${limitLabel(topAllTimeDebt.length)}</div></div>
     <table class="data-table">
       <thead><tr><th style="width:36px;text-align:center;">#</th><th style="text-align:left;">Müşteri</th><th style="text-align:right;width:21%;">Top. Borç</th><th style="text-align:right;width:21%;">Top. Tahsilat</th><th style="text-align:right;width:21%;">Güncel Bakiye</th></tr></thead>
       <tbody>${renderRows(topAllTimeDebt)}</tbody>
     </table>
 
-    <div class="section-hdr"><div class="section-title">3. Tüm Zamanlarda En Çok Tahsilat Yapan 15 Müşteri</div><div class="section-meta">İlk 15 cari</div></div>
+    <div class="section-hdr"><div class="section-title">3. Tüm Zamanlarda En Çok Tahsilat Yapan Müşteriler</div><div class="section-meta">${limitLabel(topPayers.length)}</div></div>
     <table class="data-table">
       <thead><tr><th style="width:36px;text-align:center;">#</th><th style="text-align:left;">Müşteri</th><th style="text-align:right;width:21%;">Top. Borç</th><th style="text-align:right;width:21%;">Top. Tahsilat</th><th style="text-align:right;width:21%;">Güncel Bakiye</th></tr></thead>
       <tbody>${renderRows(topPayers)}</tbody>

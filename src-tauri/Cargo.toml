@@ -1,6 +1,6 @@
 [package]
 name = "veresiye-pos"
-version = "1.9.0"
+version = "1.9.1"
 description = "VeresiyePro — Bakkal ve Market Veresiye Takip Uygulamasi"
 authors = ["VeresiyePro"]
 edition = "2021"

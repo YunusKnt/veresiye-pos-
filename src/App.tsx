@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  MessageCircle,
   MinusCircle,
   Moon,
   PieChart,
@@ -52,6 +53,7 @@ import { MobileAccessModal } from "./components/MobileAccessModal";
 import { SecurityModal, type AppLayoutMode } from "./components/SecurityModal";
 import { StatisticsModal } from "./components/StatisticsModal";
 import { ReportPreviewModal } from "./components/ReportPreviewModal";
+import { OverdueRemindersModal } from "./components/OverdueRemindersModal";
 import type {
   AppNotifyFn,
   AuthSessionView,
@@ -76,6 +78,7 @@ type ActiveModal =
   | { kind: "update_center" }
   | { kind: "reports" }
   | { kind: "statistics" }
+  | { kind: "overdue_reminders" }
   | { kind: "mobile_access" }
   | { kind: "security"; initialTab?: "security" | "shop" }
   | { kind: "receipt_printer"; entry: LedgerEntryRecord | null };
@@ -1093,7 +1096,11 @@ export function App() {
             </section>
           )}
 
-          <DashboardCards summary={summary} onSelectFilter={setFilter} />
+          <DashboardCards
+            summary={summary}
+            onSelectFilter={setFilter}
+            onOpenOverdueReminders={() => setModal({ kind: "overdue_reminders" })}
+          />
 
           {/* Customer Search, Quick Counter Actions & Table */}
           <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -1201,7 +1208,17 @@ export function App() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {filter === "vadesi_gecen" && filterCounts.vadesi_gecen > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setModal({ kind: "overdue_reminders" })}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    Vadesi Geçenlere Hatırlat (WA)
+                  </button>
+                )}
                 <ArrowUpDown className="h-3.5 w-3.5 text-slate-500" />
                 <span className="font-semibold text-slate-500">Sırala:</span>
                 <select
@@ -1467,6 +1484,16 @@ export function App() {
           customers={allActiveCustomers}
           onOpenCustomer={(cid) => openCustomerPage(cid)}
           onPreviewReport={openPreview}
+          onNotify={notify}
+          onClose={() => setModal({ kind: "none" })}
+        />
+      )}
+
+      {modal.kind === "overdue_reminders" && (
+        <OverdueRemindersModal
+          shopName={displayShopName}
+          customers={allActiveCustomers}
+          onEditCustomer={(c) => setModal({ kind: "customer", editing: c })}
           onNotify={notify}
           onClose={() => setModal({ kind: "none" })}
         />

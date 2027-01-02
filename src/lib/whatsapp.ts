@@ -41,13 +41,75 @@ function formatWesternDateOnly(iso: string): string {
   return `${dd}.${mm}.${yyyy}`;
 }
 
+/**
+ * Computes elapsed days since the customer's last payment (or last transaction if never paid).
+ * Safely ignores corrupted far-future legacy dates.
+ */
+export function getCustomerElapsedDays(customer: CustomerBalance): number | null {
+  const refIso = customer.last_payment_at || customer.last_tx_at;
+  if (!refIso) return null;
+  const ts = Date.parse(refIso);
+  if (Number.isNaN(ts)) return null;
+  const diffMs = Date.now() - ts;
+  if (diffMs < 0) return null;
+  return Math.floor(diffMs / (24 * 3600 * 1000));
+}
+
+export function formatElapsedDuration(days: number, lang: WhatsAppLanguage): string {
+  if (lang === "ar") {
+    if (days < 25) return `${days} يوماً`;
+    if (days < 40) return "شهر واحد";
+    if (days < 55) return "شهر ونصف";
+    const months = Math.round(days / 30);
+    if (months === 2) return "شهرين";
+    if (months >= 3 && months <= 10) return `${months} أشهر`;
+    if (months === 11 || months === 12) return "سنة تقريباً";
+    return "أكثر من سنة";
+  }
+  if (days < 25) return `${days} gün`;
+  if (days < 40) return "1 ay";
+  if (days < 55) return "1,5 ay";
+  const months = Math.round(days / 30);
+  if (months <= 11) return `${months} ay`;
+  if (months === 12) return "1 yıl";
+  return "1 yıldan fazla";
+}
+
 export function buildWhatsAppReminderMessage(
   shopName: string,
   customer: CustomerBalance,
-  lang: WhatsAppLanguage = "ar"
+  lang: WhatsAppLanguage = "ar",
+  options?: { overdueMode?: boolean }
 ): string {
   const today = formatWesternDateOnly(new Date().toISOString());
   const amount = formatWesternTL(customer.balance_kurus);
+  const elapsedDays = getCustomerElapsedDays(customer);
+  const useOverdue = Boolean(options?.overdueMode || customer.is_overdue);
+  const cleanShop =
+    shopName && !/^(veresiyepro|varsay[ıi]lan)/i.test(shopName.trim()) ? shopName.trim() : "";
+
+  if (useOverdue && elapsedDays !== null && elapsedDays >= 15) {
+    const dur = formatElapsedDuration(elapsedDays, lang);
+    const hasPayment = Boolean(customer.last_payment_at);
+
+    if (lang === "ar") {
+      return [
+        "السلام عليكم،",
+        cleanShop
+          ? `عميلنا الكريم، نود تذكيركم بلطف بأن رصيد حسابكم لدى ${cleanShop} والبالغ ${amount} قد تجاوز موعد الاستحقاق (مضى حوالي ${dur}${hasPayment ? " على آخر دفعة" : ""}).`
+          : `عميلنا الكريم، نود تذكيركم بلطف بأن رصيد حسابكم البالغ ${amount} قد تجاوز موعد الاستحقاق (مضى حوالي ${dur}${hasPayment ? " على آخر دفعة" : ""}).`,
+        "يرجى التكرم بزيارتنا في أقرب وقت لتسديد الحساب، ويعطيكم العافية.",
+      ].join("\n");
+    }
+
+    return [
+      "Selamünaleyküm,",
+      cleanShop
+        ? `Sayın müşterimiz, ${cleanShop} veresiye hesabınızdaki ${amount} tutarındaki borcunuzun vadesi geçmiştir (${hasPayment ? "son ödemeden" : "işlemden"} bu yana yaklaşık ${dur} olmuştur).`
+        : `Sayın müşterimiz, veresiye hesabınızdaki ${amount} tutarındaki borcunuzun vadesi geçmiştir (${hasPayment ? "son ödemeden" : "işlemden"} bu yana yaklaşık ${dur} olmuştur).`,
+      "Size zahmet en yakın zamanda hesabınızı ödemek için uğrayabilir misiniz, kolay gelsin.",
+    ].join("\n");
+  }
 
   return lang === "ar"
     ? [
@@ -57,36 +119,42 @@ export function buildWhatsAppReminderMessage(
       ].join("\n")
     : [
         "Selamünaleyküm,",
-        `${shopName} veresiye hesabınızın ${today} tarihi itibarıyla güncel bakiyesi: ${amount}.`,
+        `${cleanShop ? `${cleanShop} ` : ""}veresiye hesabınızın ${today} tarihi itibarıyla güncel bakiyesi: ${amount}.`,
         "Size zahmet en yakın zamanda hesabınızı ödemek için uğrayabilir misiniz, kolay gelsin.",
       ].join("\n");
 }
 
-export function buildWhatsAppReminderUrl(
-  shopName: string,
-  customer: CustomerBalance,
-  lang: WhatsAppLanguage = "ar",
+export function buildWhatsAppUrlFromText(
+  rawPhone: string,
+  text: string,
   mode: WhatsAppTargetMode = "chrome"
 ): string | null {
-  const phone = normalizeTurkishPhoneForWhatsApp(customer.phone);
+  const phone = normalizeTurkishPhoneForWhatsApp(rawPhone);
   if (!phone) return null;
-
-  const text = buildWhatsAppReminderMessage(shopName, customer, lang);
   const encoded = encodeURIComponent(text);
-
   if (mode === "app") {
     return `whatsapp://send?phone=${phone}&text=${encoded}`;
   }
   return `https://web.whatsapp.com/send?phone=${phone}&text=${encoded}`;
 }
 
-export async function openWhatsAppReminder(
+export function buildWhatsAppReminderUrl(
   shopName: string,
   customer: CustomerBalance,
   lang: WhatsAppLanguage = "ar",
+  mode: WhatsAppTargetMode = "chrome",
+  options?: { overdueMode?: boolean }
+): string | null {
+  const text = buildWhatsAppReminderMessage(shopName, customer, lang, options);
+  return buildWhatsAppUrlFromText(customer.phone, text, mode);
+}
+
+export async function openWhatsAppWithText(
+  rawPhone: string,
+  text: string,
   mode: WhatsAppTargetMode = "chrome"
 ): Promise<boolean> {
-  const url = buildWhatsAppReminderUrl(shopName, customer, lang, mode);
+  const url = buildWhatsAppUrlFromText(rawPhone, text, mode);
   if (!url) return false;
   try {
     await api.openWhatsAppTarget(url, mode);
@@ -100,6 +168,17 @@ export async function openWhatsAppReminder(
       return true;
     }
   }
+}
+
+export async function openWhatsAppReminder(
+  shopName: string,
+  customer: CustomerBalance,
+  lang: WhatsAppLanguage = "ar",
+  mode: WhatsAppTargetMode = "chrome",
+  options?: { overdueMode?: boolean }
+): Promise<boolean> {
+  const text = buildWhatsAppReminderMessage(shopName, customer, lang, options);
+  return openWhatsAppWithText(customer.phone, text, mode);
 }
 
 export async function openOwnerDailyBackupWhatsApp(
@@ -131,24 +210,7 @@ export async function openOwnerDailyBackupWhatsApp(
     ...(topLines.length > 0 ? topLines : ["Borçlu müşteri yok."]),
   ].join("\n");
 
-  const encoded = encodeURIComponent(text);
-  const url =
-    mode === "app"
-      ? `whatsapp://send?phone=${phone}&text=${encoded}`
-      : `https://web.whatsapp.com/send?phone=${phone}&text=${encoded}`;
-
-  try {
-    await api.openWhatsAppTarget(url, mode);
-    return true;
-  } catch {
-    try {
-      await open(url);
-      return true;
-    } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
-      return true;
-    }
-  }
+  return openWhatsAppWithText(phone, text, mode);
 }
 
 export function buildDailySummaryText(

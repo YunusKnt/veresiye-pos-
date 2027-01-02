@@ -298,6 +298,7 @@ export const api = {
     new_amount_kurus: number;
     new_note?: string;
     payment_method?: PaymentMethod;
+    new_created_at?: string | null;
     actor_user_id: string;
     device_id: string;
   }) => invoke<LedgerEntryRecord>("edit_ledger_entry", { input }),

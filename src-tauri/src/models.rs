@@ -230,6 +230,8 @@ pub struct EditLedgerEntryInput {
     pub new_amount_kurus: i64,
     pub new_note: Option<String>,
     pub payment_method: Option<PaymentMethod>,
+    #[serde(default)]
+    pub new_created_at: Option<String>,
     pub actor_user_id: String,
     pub device_id: String,
 }

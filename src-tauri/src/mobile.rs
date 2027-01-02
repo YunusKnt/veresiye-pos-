@@ -500,6 +500,7 @@ fn route(st: &AppState, method: &Method, path: &str, query: &str, body: &str) ->
                     new_amount_kurus: need(b.amount_kurus, "Tutar")?,
                     new_note: clean_note(b.note),
                     payment_method: method,
+                    new_created_at: None,
                     actor_user_id: c.actor_id,
                     device_id,
                 },

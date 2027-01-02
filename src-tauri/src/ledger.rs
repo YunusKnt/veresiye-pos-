@@ -878,6 +878,23 @@ pub fn edit_ledger_entry(
         format!("[DÜZENLENDİ] {}", clean_note)
     };
 
+    let final_created_at = match input
+        .new_created_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_ts) => {
+            let parsed = chrono::DateTime::parse_from_rfc3339(raw_ts).map_err(|_| {
+                AppError::Validation(
+                    "Gecersiz tarih/saat formati. Lutfen gecerli bir tarih secin.".to_string(),
+                )
+            })?;
+            parsed.with_timezone(&chrono::Utc).to_rfc3339()
+        }
+        None => orig_created_at,
+    };
+
     tx.execute(
         "INSERT INTO ledger_entries (id, shop_id, customer_id, entry_type, signed_amount_kurus, payment_method, note, reverses_entry_id, import_batch_id, created_by, device_id, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10)",
@@ -891,7 +908,7 @@ pub fn edit_ledger_entry(
             final_note,
             input.actor_user_id,
             input.device_id,
-            orig_created_at
+            final_created_at
         ],
     )?;
 
@@ -967,7 +984,7 @@ pub fn edit_ledger_entry(
             "note": final_note,
             "created_by": input.actor_user_id,
             "device_id": input.device_id,
-            "created_at": orig_created_at
+            "created_at": final_created_at
         }),
         &now,
     )?;
@@ -1405,6 +1422,7 @@ mod accounting_tests {
                 new_amount_kurus: 5_000,
                 new_note: Some("Duzeltildi".into()),
                 payment_method: None,
+                new_created_at: None,
                 actor_user_id: admin_id.clone(),
                 device_id: device_id.clone(),
             },
@@ -1507,5 +1525,63 @@ mod accounting_tests {
         let bal = get_customer_balance(&conn, &cust.customer_id).unwrap();
         assert_eq!(bal.balance_kurus, 15_000);
         assert_eq!(bal.last_tx_at.as_deref(), Some(d_normal.created_at.as_str()));
+    }
+
+    #[test]
+    fn edit_ledger_entry_updates_timestamp_when_provided() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = crate::db::open_crash_safe_db(&dir.path().join("v.db")).unwrap();
+        let (shop_id, admin_id, device_id) =
+            crate::db::bootstrap_local_shop(&mut conn, "Test Market", "Admin", "admin@test")
+                .unwrap();
+
+        let cust = create_customer(
+            &mut conn,
+            CreateCustomerInput {
+                shop_id: shop_id.clone(),
+                full_name: "Date Edit Cust".into(),
+                nickname: None,
+                phone: None,
+                address: None,
+                note: None,
+                credit_limit_kurus: 0,
+                due_days: 30,
+                created_by: admin_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let d1 = record_debt(
+            &mut conn,
+            RecordDebtInput {
+                shop_id: shop_id.clone(),
+                customer_id: cust.customer_id.clone(),
+                amount_kurus: 37_500,
+                note: Some("Alisveris".into()),
+                items: vec![],
+                created_by: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        let edited = edit_ledger_entry(
+            &mut conn,
+            EditLedgerEntryInput {
+                shop_id: shop_id.clone(),
+                target_entry_id: d1.id,
+                new_amount_kurus: 37_500,
+                new_note: Some("Alisveris".into()),
+                payment_method: None,
+                new_created_at: Some("2026-12-28T10:15:00+03:00".into()),
+                actor_user_id: admin_id.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(edited.created_at, "2026-12-28T07:15:00+00:00");
+        let bal = get_customer_balance(&conn, &cust.customer_id).unwrap();
+        assert_eq!(bal.balance_kurus, 37_500);
     }
 }

@@ -22,7 +22,8 @@ import { exportCustomerStatementXlsx } from "../lib/exporter";
 import { buildWhatsAppReminderMessage, openWhatsAppReminder, type WhatsAppLanguage, type WhatsAppTargetMode } from "../lib/whatsapp";
 import {
   buildCustomerStatementDocument,
-  filterEntriesByDate,
+  compareEntriesAsc,
+  filterEntriesForStatement,
   findLastPayment,
   printCustomerStatement,
   type ReportDocumentPayload,
@@ -109,6 +110,9 @@ export function CustomerLedgerDrawer({
   const [editingEntry, setEditingEntry] = useState<LedgerEntryRecord | null>(null);
   const [editAmountText, setEditAmountText] = useState("");
   const [editNoteText, setEditNoteText] = useState("");
+  const [editDateText, setEditDateText] = useState("");
+  const [editTimeText, setEditTimeText] = useState("");
+  const [editOrigDateTime, setEditOrigDateTime] = useState({ date: "", time: "" });
   const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>("nakit");
   const [editSaving, setEditSaving] = useState(false);
 
@@ -140,7 +144,7 @@ export function CustomerLedgerDrawer({
     setError(null);
     try {
       const list = await api.listCustomerLedger(customer.customer_id);
-      list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      list.sort((a, b) => compareEntriesAsc(b, a));
       setEntries(list);
       initialLoadedRef.current = true;
     } catch (err) {
@@ -228,6 +232,16 @@ export function CustomerLedgerDrawer({
         .replace("[DUZENLENDI]", "")
         .trim()
     );
+    const d = new Date(entry.created_at);
+    const localDate = Number.isNaN(d.getTime())
+      ? entry.created_at.slice(0, 10)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const localTime = Number.isNaN(d.getTime())
+      ? "12:00"
+      : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    setEditDateText(localDate);
+    setEditTimeText(localTime);
+    setEditOrigDateTime({ date: localDate, time: localTime });
     setEditPaymentMethod((entry.payment_method as PaymentMethod) || "nakit");
     setError(null);
   }, [activeUser.role]);
@@ -274,12 +288,27 @@ export function CustomerLedgerDrawer({
     setEditSaving(true);
     setError(null);
     try {
+      let newCreatedAt: string | undefined;
+      if (
+        editDateText &&
+        (editDateText !== editOrigDateTime.date || editTimeText !== editOrigDateTime.time)
+      ) {
+        const safeTime = /^\d{2}:\d{2}$/.test(editTimeText) ? editTimeText : "12:00";
+        const parsed = new Date(`${editDateText}T${safeTime}:00`);
+        if (Number.isNaN(parsed.getTime())) {
+          setError("Lütfen geçerli bir tarih ve saat girin.");
+          setEditSaving(false);
+          return;
+        }
+        newCreatedAt = parsed.toISOString();
+      }
       await api.editLedgerEntry({
         shop_id: shopId,
         target_entry_id: editingEntry.id,
         new_amount_kurus: newKurus,
         new_note: editNoteText.trim() || undefined,
         payment_method: editingEntry.signed_amount_kurus < 0 ? editPaymentMethod : undefined,
+        new_created_at: newCreatedAt,
         actor_user_id: activeUser.id,
         device_id: deviceId,
       });
@@ -554,12 +583,12 @@ export function CustomerLedgerDrawer({
 
   const pdfFilteredCount = useMemo(
     () =>
-      filterEntriesByDate(
-        visibleEntries,
-        pdfStartDate || undefined,
-        pdfEndDate || undefined
-      ).length,
-    [visibleEntries, pdfStartDate, pdfEndDate]
+      filterEntriesForStatement(visibleEntries, {
+        startDate: pdfStartDate || undefined,
+        endDate: pdfEndDate || undefined,
+        sinceLastPayment: pdfPreset === "lastpay",
+      }).length,
+    [visibleEntries, pdfStartDate, pdfEndDate, pdfPreset]
   );
 
   return (
@@ -1070,6 +1099,31 @@ export function CustomerLedgerDrawer({
                   </select>
                 </div>
               )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    İşlem Tarihi
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editDateText}
+                    onChange={(e) => setEditDateText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Saat
+                  </label>
+                  <input
+                    type="time"
+                    value={editTimeText}
+                    onChange={(e) => setEditTimeText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Açıklama / Not
@@ -1215,7 +1269,13 @@ export function CustomerLedgerDrawer({
                     }`}
                   >
                     {lastPayment
-                      ? `Son tahsilat: ${new Date(lastPayment.created_at).toLocaleDateString("tr-TR")} · ${formatKurusToTL(-lastPayment.signed_amount_kurus)}`
+                      ? `Son tahsilat: ${new Date(lastPayment.created_at).toLocaleString("tr-TR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })} · ${formatKurusToTL(-lastPayment.signed_amount_kurus)} (aynı gün önceki borçlar hariç tutulur)`
                       : "Bu müşterinin kayıtlı tahsilatı yok; tüm kayıtlar listelenir."}
                   </div>
                 )}
@@ -1241,6 +1301,7 @@ export function CustomerLedgerDrawer({
                       startDate: pdfStartDate || undefined,
                       endDate: pdfEndDate || undefined,
                       highlightLastPayment: pdfPreset === "lastpay",
+                      sinceLastPayment: pdfPreset === "lastpay",
                       shopSettings,
                     });
                     onPreviewReport(doc, () =>
@@ -1267,6 +1328,7 @@ export function CustomerLedgerDrawer({
                           startDate: pdfStartDate || undefined,
                           endDate: pdfEndDate || undefined,
                           highlightLastPayment: pdfPreset === "lastpay",
+                          sinceLastPayment: pdfPreset === "lastpay",
                           shopSettings,
                         },
                         false

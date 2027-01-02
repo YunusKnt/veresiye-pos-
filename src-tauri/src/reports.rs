@@ -264,6 +264,7 @@ mod tests {
                 new_amount_kurus: 12_000,
                 new_note: Some("Duzeltildi".into()),
                 payment_method: None,
+                new_created_at: None,
                 actor_user_id: admin_id.clone(),
                 device_id: device_id.clone(),
             },
